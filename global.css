@@ -4,27 +4,27 @@
 @import "nativewind/theme";
 
 @theme {
-  --color-background: #fff9f1;
+  --color-background: #f3ece0;
   --color-surface: #ffffff;
-  --color-foreground: #2b211b;
-  --color-muted: #75685e;
-  --color-border: #e9ded2;
-  --color-primary: #713b32;
+  --color-foreground: #3b2314;
+  --color-muted: #3b2314;
+  --color-border: #e8dec8;
+  --color-primary: #3b2314;
   --color-on-primary: #ffffff;
-  --color-accent: #c89a54;
-  --color-danger: #b42318;
+  --color-accent: #b88a3e;
+  --color-danger: #3b2314;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-background: #1f1916;
-    --color-surface: #2b231f;
-    --color-foreground: #fff8f0;
-    --color-muted: #c8b8aa;
-    --color-border: #493b33;
-    --color-primary: #e2a99a;
-    --color-on-primary: #241612;
-    --color-accent: #e1b66f;
-    --color-danger: #ff897d;
+    --color-background: #3b2314;
+    --color-surface: #f3ece0;
+    --color-foreground: #ffffff;
+    --color-muted: #e8dec8;
+    --color-border: #b88a3e;
+    --color-primary: #b88a3e;
+    --color-on-primary: #ffffff;
+    --color-accent: #c59b27;
+    --color-danger: #c59b27;
   }
 }
