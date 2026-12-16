@@ -1,0 +1,15 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css";
+@import "nativewind/theme";
+
+@theme {
+  --color-background: #fff9f1;
+  --color-surface: #ffffff;
+  --color-foreground: #2b211b;
+  --color-muted: #75685e;
+  --color-border: #e9ded2;
+  --color-primary: #713b32;
+  --color-accent: #c89a54;
+  --color-danger: #b42318;
+}

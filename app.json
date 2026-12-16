@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "Al-Anabtawi Sweets Berlin",
+    "slug": "al-anabtawi-sweets-berlin",
+    "scheme": "alanabtawisweets",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "plugins": ["expo-router", "expo-secure-store", "expo-system-ui"],
+    "experiments": { "typedRoutes": true },
+    "android": { "package": "com.alanabtawisweets.berlin" },
+    "ios": { "bundleIdentifier": "com.alanabtawisweets.berlin" },
+    "web": { "bundler": "metro" }
+  }
+}
