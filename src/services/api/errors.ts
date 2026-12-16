@@ -1,7 +1,7 @@
-import axios from "axios";
+import { isAxiosError } from "axios";
 
 export function getApiErrorMessage(error: unknown): string {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     if (error.response) return `Request failed (${error.response.status}).`;
     if (error.request) return "The server could not be reached. Check your connection.";
   }

@@ -10,7 +10,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { BottomNavBar } from "@/components/layout/BottomNavBar";
 
 type Lang = "en" | "de";
 type Tab = "home" | "menu" | "cart" | "account" | "admin" | "finder";
@@ -342,10 +343,12 @@ const districts = [
 const money = (price: number) => `€ ${price.toFixed(2)}`;
 
 export default function Storefront() {
+  const insets = useSafeAreaInsets();
   const [lang, setLang] = useState<Lang>("en");
   const [tab, setTab] = useState<Tab>("home");
   const [filter, setFilter] = useState<"all" | Category>("all");
   const [selected, setSelected] = useState<Product | null>(null);
+  const [storyOpen, setStoryOpen] = useState(false);
   const [weight, setWeight] = useState(0);
   const [syrup, setSyrup] = useState("standard");
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -417,17 +420,22 @@ export default function Storefront() {
   const productCards = (items: Product[]) => (
     <View style={styles.grid}>
       {items.map((p) => (
-        <Pressable key={p.id} onPress={() => openProduct(p)} style={styles.productCard}>
+        <View key={p.id} style={styles.productCard}>
           <Image source={imageSource(p.image)} style={styles.productImage} resizeMode="cover" />
           <View style={styles.productInfo}>
-            <Text style={styles.price}>
-              {tx ? (lang === "en" ? "from " : "ab ") : ""}
-              {money(prices[p.id] ?? p.price)}
-            </Text>
             <Text style={styles.productName}>{lang === "en" ? p.name : p.de}</Text>
             <Text style={styles.bodySmall}>{lang === "en" ? p.description : p.descriptionDe}</Text>
+            <View style={styles.cardAddRow}>
+              <Text style={styles.price}>
+                {tx ? (lang === "en" ? "from " : "ab ") : ""}
+                {money(prices[p.id] ?? p.price)}
+              </Text>
+              <Pressable onPress={() => openProduct(p)} style={styles.cardAddButton}>
+                <Feather name="plus" size={18} color={C.white} />
+              </Pressable>
+            </View>
           </View>
-        </Pressable>
+        </View>
       ))}
     </View>
   );
@@ -449,19 +457,18 @@ export default function Storefront() {
         </View>
       </View>
       <View style={styles.section}>
-        <View style={styles.storyCard}>
-          <View style={styles.logoPanel}>
-            <Image
-              source={{ uri: `${PREVIEW}/assets/anabtawi-logo.png` }}
-              style={styles.logo}
-              resizeMode="contain"
-            />
+        <Pressable onPress={() => setStoryOpen(true)} style={styles.storyShortcut}>
+          <View style={styles.storyShortcutIcon}>
+            <Feather name="book-open" size={20} color={C.white} />
           </View>
-          <View style={styles.storyCopy}>
-            {eyebrow(tx.story)}
-            <Text style={styles.storyText}>{tx.storyText}</Text>
+          <View style={styles.finderText}>
+            <Text style={styles.storyShortcutTitle}>{tx.story}</Text>
+            <Text style={styles.bodySmall} numberOfLines={1}>
+              {tx.storyText}
+            </Text>
           </View>
-        </View>
+          <Feather name="chevron-right" size={22} color={C.gold} />
+        </Pressable>
         <Pressable
           onPress={() => {
             setAnswers([]);
@@ -480,11 +487,11 @@ export default function Storefront() {
           <Feather name="arrow-right" size={25} color={C.gold} />
         </Pressable>
         <View style={styles.sectionTitleRow}>
-          <View>
+          <View style={styles.sectionTitleCopy}>
             {eyebrow("Berlin favourites")}
-            <Text style={styles.heading}>{tx.explore}</Text>
+            <Text style={styles.sectionHeading}>{tx.explore}</Text>
           </View>
-          {button(`${tx.menu} →`, () => navigate("menu"))}
+          {button(`${tx.menu} →`, () => navigate("menu"), false, styles.fixedMenuButton)}
         </View>
         {productCards(products.slice(0, 4))}
       </View>
@@ -608,26 +615,36 @@ export default function Storefront() {
     </View>
   );
 
-  const accountScreen = () => (
-    <View style={styles.sectionNarrow}>
-      {eyebrow(tx.account)}
-      {title(user ? tx.profile : tx.signIn)}
-      {user ? (
-        <View style={styles.accountGrid}>
-          <View style={styles.cardBlock}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{user.charAt(0).toUpperCase()}</Text>
+  const accountScreen = () => {
+    if (user) {
+      return (
+        <View style={styles.sectionNarrow}>
+          {eyebrow(tx.account)}
+          {title(tx.profile)}
+          <View style={styles.accountGrid}>
+            <View style={styles.cardBlock}>
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>{user.charAt(0).toUpperCase()}</Text>
+              </View>
+              <Text style={styles.blockHeading}>{user}</Text>
+              <Text style={styles.body}>{tx.intro}</Text>
+              <Text style={styles.fieldLabel}>{tx.history}</Text>
+              <Text style={styles.bodySmall}>{tx.empty}</Text>
+              {button(tx.logout, () => setUser(null))}
             </View>
-            <Text style={styles.blockHeading}>{user}</Text>
-            <Text style={styles.body}>{tx.intro}</Text>
-            <Text style={styles.fieldLabel}>{tx.history}</Text>
-            <Text style={styles.bodySmall}>{tx.empty}</Text>
-            {button(tx.logout, () => setUser(null))}
           </View>
         </View>
-      ) : (
-        <View style={styles.cardBlock}>
-          <Text style={styles.body}>{tx.intro}</Text>
+      );
+    }
+
+    return (
+      <View style={styles.authCenterWrap}>
+        <View style={styles.flyingAuthCard}>
+          <View style={styles.authHeaderCenter}>
+            {eyebrow(tx.account)}
+            <Text style={styles.authTitle}>{authMode === "signIn" ? tx.signIn : tx.signUp}</Text>
+            <Text style={styles.authIntro}>{tx.intro}</Text>
+          </View>
           <Text style={styles.fieldLabel}>{tx.email}</Text>
           <TextInput
             placeholder={tx.email}
@@ -643,14 +660,18 @@ export default function Storefront() {
             authMode === "signIn" ? tx.signIn : tx.signUp,
             () => email.trim() && setUser(email.trim()),
             true,
+            styles.authSubmitButton,
           )}
-          <Pressable onPress={() => setAuthMode((m) => (m === "signIn" ? "signUp" : "signIn"))}>
+          <Pressable
+            onPress={() => setAuthMode((m) => (m === "signIn" ? "signUp" : "signIn"))}
+            style={styles.authSwitchWrap}
+          >
             <Text style={styles.linkText}>{authMode === "signIn" ? tx.signUp : tx.signIn}</Text>
           </Pressable>
         </View>
-      )}
-    </View>
-  );
+      </View>
+    );
+  };
 
   const adminScreen = () => (
     <View style={styles.sectionNarrow}>
@@ -784,44 +805,74 @@ export default function Storefront() {
         </View>
       </View>
       <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.navScroll}
-        contentContainerStyle={styles.nav}
+        style={styles.page}
+        contentContainerStyle={[
+          styles.pageContent,
+          { paddingBottom: 92 + Math.max(insets.bottom, 8) },
+          tab === "account" && !user && styles.pageContentCentered,
+        ]}
       >
-        {(["home", "menu", "cart", "account", "admin"] as const).map((item) => (
-          <Pressable
-            key={item}
-            onPress={() => navigate(item)}
-            style={[styles.navItem, tab === item && styles.navItemActive]}
-          >
-            <Text style={[styles.navText, tab === item && styles.navTextActive]}>{tx[item]}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
-      <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
         {tab === "home" && homeScreen()}
         {tab === "menu" && menuScreen()}
         {tab === "cart" && cartScreen()}
         {tab === "account" && accountScreen()}
         {tab === "admin" && adminScreen()}
         {tab === "finder" && finderScreen()}
-        <View style={styles.footer}>
-          <Image
-            source={{ uri: `${PREVIEW}/assets/anabtawi-logo.png` }}
-            style={styles.footerLogo}
-            resizeMode="contain"
-          />
-          <Text style={styles.footerTagline}>
-            Al-Anabtawi Sweets — From Palestine to Berlin Since 1983.
-          </Text>
-          <Text style={styles.footerLabel}>Visit</Text>
-          <Text style={styles.footerLink}>Facebook · AnabtawiSweets</Text>
-          <Text style={styles.footerLabel}>WhatsApp</Text>
-          <Text style={styles.footerLink}>+49 30 12345678</Text>
-          <Text style={styles.footerLink}>+970 59 000 0000</Text>
-        </View>
+        {!(tab === "account" && !user) && (
+          <View style={styles.footer}>
+            <Image
+              source={{ uri: `${PREVIEW}/assets/anabtawi-logo.png` }}
+              style={styles.footerLogo}
+              resizeMode="contain"
+            />
+            <Text style={styles.footerTagline}>
+              Al-Anabtawi Sweets — From Palestine to Berlin Since 1983.
+            </Text>
+            <Text style={styles.footerLabel}>Visit</Text>
+            <Text style={styles.footerLink}>Facebook · AnabtawiSweets</Text>
+            <Text style={styles.footerLabel}>WhatsApp</Text>
+            <Text style={styles.footerLink}>+49 30 12345678</Text>
+            <Text style={styles.footerLink}>+970 59 000 0000</Text>
+          </View>
+        )}
       </ScrollView>
+      <BottomNavBar
+        activeTab={tab}
+        bottomInset={insets.bottom}
+        cartCount={cartCount}
+        labels={{
+          home: tx.home,
+          menu: tx.menu,
+          cart: tx.cart,
+          account: tx.account,
+        }}
+        onSelect={navigate}
+      />
+      <Modal
+        visible={storyOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setStoryOpen(false)}
+      >
+        <View style={styles.storyModalBackdrop}>
+          <View style={styles.storyModalCard}>
+            <Pressable onPress={() => setStoryOpen(false)} style={styles.close}>
+              <Feather name="x" size={22} color={C.brown} />
+            </Pressable>
+            <View style={styles.logoPanel}>
+              <Image
+                source={{ uri: `${PREVIEW}/assets/anabtawi-logo.png` }}
+                style={styles.logo}
+                resizeMode="contain"
+              />
+            </View>
+            <View style={styles.storyCopy}>
+              {eyebrow(tx.story)}
+              <Text style={styles.storyText}>{tx.storyText}</Text>
+            </View>
+          </View>
+        </View>
+      </Modal>
       <Modal
         visible={selected !== null}
         transparent
@@ -916,14 +967,15 @@ const styles = StyleSheet.create({
   header: {
     minHeight: 66,
     backgroundColor: C.white,
-    paddingHorizontal: 16,
+    paddingLeft: 4,
+    paddingRight: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     borderBottomWidth: 1,
     borderBottomColor: C.sand,
   },
-  brand: { flexDirection: "row", alignItems: "center", gap: 7 },
+  brand: { flexDirection: "row", alignItems: "center", gap: 7, flexShrink: 1 },
   headerLogo: { width: 40, height: 40 },
   brandName: { color: C.brown, fontWeight: "700", fontSize: 15 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 5 },
@@ -948,19 +1000,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
     fontSize: 11,
   },
-  navScroll: { maxHeight: 48, flexGrow: 0, backgroundColor: C.brown },
-  nav: { paddingHorizontal: 10, alignItems: "stretch" },
-  navItem: {
-    paddingHorizontal: 13,
-    justifyContent: "center",
-    borderBottomWidth: 3,
-    borderBottomColor: "transparent",
-  },
-  navItemActive: { borderBottomColor: C.gold },
-  navText: { color: C.cream, fontWeight: "700", fontSize: 12 },
-  navTextActive: { color: C.white },
   page: { flex: 1 },
   pageContent: { paddingBottom: 0 },
+  pageContentCentered: { flexGrow: 1, justifyContent: "center" },
   hero: {
     minHeight: 400,
     justifyContent: "flex-end",
@@ -968,10 +1010,22 @@ const styles = StyleSheet.create({
     backgroundColor: C.brown,
   },
   heroTint: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(59,35,20,0.68)" },
-  heroContent: { paddingHorizontal: 24, paddingVertical: 30, gap: 12 },
-  heroKicker: { color: C.sand, letterSpacing: 2.5, fontSize: 12, fontWeight: "700" },
-  heroTitle: { color: C.white, fontSize: 43, fontWeight: "700", lineHeight: 46, maxWidth: 550 },
-  heroSub: { color: C.cream, fontSize: 16, lineHeight: 23, maxWidth: 460 },
+  heroContent: {
+    paddingLeft: 14,
+    paddingRight: 20,
+    paddingTop: 34,
+    paddingBottom: 28,
+    gap: 10,
+  },
+  heroKicker: {
+    color: C.sand,
+    letterSpacing: 2,
+    fontSize: 16,
+    fontWeight: "700",
+    marginTop: 4,
+  },
+  heroTitle: { color: C.white, fontSize: 32, fontWeight: "700", lineHeight: 36, maxWidth: 460 },
+  heroSub: { color: C.cream, fontSize: 14, lineHeight: 20, maxWidth: 420 },
   section: {
     width: "100%",
     maxWidth: 1120,
@@ -997,6 +1051,40 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   heading: { fontSize: 34, lineHeight: 39, color: C.brown, fontWeight: "700" },
+  storyShortcut: {
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.sand,
+    borderRadius: 22,
+    padding: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  storyShortcutIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: C.brown,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  storyShortcutTitle: { color: C.brown, fontSize: 17, fontWeight: "700" },
+  storyModalBackdrop: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 18,
+    backgroundColor: "rgba(59,35,20,0.55)",
+  },
+  storyModalCard: {
+    width: "100%",
+    maxWidth: 460,
+    backgroundColor: C.white,
+    borderRadius: 26,
+    overflow: "hidden",
+    paddingTop: 12,
+  },
   storyCard: {
     backgroundColor: C.white,
     borderRadius: 25,
@@ -1039,9 +1127,24 @@ const styles = StyleSheet.create({
   body: { color: C.brown, fontSize: 15, lineHeight: 22 },
   sectionTitleRow: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "center",
     justifyContent: "space-between",
+    gap: 12,
     marginTop: 12,
+  },
+  sectionTitleCopy: {
+    flex: 1,
+    flexShrink: 1,
+  },
+  sectionHeading: {
+    fontSize: 22,
+    lineHeight: 26,
+    color: C.brown,
+    fontWeight: "700",
+  },
+  fixedMenuButton: {
+    marginTop: 0,
+    flexShrink: 0,
   },
   button: {
     alignSelf: "flex-start",
@@ -1073,7 +1176,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   productImage: { width: "100%", height: 150, backgroundColor: C.sand },
-  productInfo: { padding: 14, gap: 6 },
+  productInfo: { padding: 14, gap: 6, flex: 1 },
+  cardAddRow: {
+    marginTop: "auto",
+    paddingTop: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  cardAddButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: C.gold,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   price: { color: C.gold, fontWeight: "700", fontSize: 14 },
   productName: { color: C.brown, fontWeight: "700", fontSize: 16, lineHeight: 21 },
   bodySmall: { color: C.brown, opacity: 0.7, fontSize: 12, lineHeight: 17 },
@@ -1134,6 +1252,56 @@ const styles = StyleSheet.create({
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
   optionButton: { marginTop: 0, paddingVertical: 9, paddingHorizontal: 11 },
   accountGrid: { flexDirection: "row", flexWrap: "wrap" },
+  authCenterWrap: {
+    flex: 1,
+    width: "100%",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 18,
+    paddingVertical: 24,
+  },
+  flyingAuthCard: {
+    width: "100%",
+    maxWidth: 420,
+    backgroundColor: C.white,
+    borderRadius: 28,
+    padding: 24,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: C.sand,
+    shadowColor: C.brown,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.14,
+    shadowRadius: 24,
+    elevation: 8,
+  },
+  authHeaderCenter: {
+    alignItems: "center",
+    marginBottom: 6,
+  },
+  authTitle: {
+    fontSize: 30,
+    lineHeight: 35,
+    color: C.brown,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  authIntro: {
+    color: C.brown,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: "center",
+    opacity: 0.8,
+    marginTop: 6,
+  },
+  authSubmitButton: {
+    alignSelf: "stretch",
+    alignItems: "center",
+    marginTop: 12,
+  },
+  authSwitchWrap: {
+    alignSelf: "center",
+  },
   avatar: {
     width: 62,
     height: 62,
