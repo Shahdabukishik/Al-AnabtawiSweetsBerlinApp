@@ -10,6 +10,21 @@
   --color-muted: #75685e;
   --color-border: #e9ded2;
   --color-primary: #713b32;
+  --color-on-primary: #ffffff;
   --color-accent: #c89a54;
   --color-danger: #b42318;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-background: #1f1916;
+    --color-surface: #2b231f;
+    --color-foreground: #fff8f0;
+    --color-muted: #c8b8aa;
+    --color-border: #493b33;
+    --color-primary: #e2a99a;
+    --color-on-primary: #241612;
+    --color-accent: #e1b66f;
+    --color-danger: #ff897d;
+  }
 }

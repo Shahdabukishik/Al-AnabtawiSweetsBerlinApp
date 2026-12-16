@@ -49,7 +49,7 @@ Route files should stay focused on navigation and screen composition. Keep featu
 - Reanimated, Gesture Handler, Safe Area Context, and Expo Vector Icons for native UI foundations.
 - Zustand, TanStack Query, Axios, React Hook Form, and Zod for state and data workflows when required.
 - AsyncStorage is intentionally omitted until a non-sensitive persistence use case exists. SecureStore is configured for sensitive values.
-- Theme tokens include light and dark palettes and system font fallbacks, including an Arabic-ready font slot. Shared components can evolve to consume the active scheme as screens are introduced.
+- Theme tokens include light and dark palettes and system font fallbacks, including an Arabic-ready font slot. Foundation components follow the system color scheme and NativeWind utilities use the shared palette.
 
 ## Dependency compatibility
 

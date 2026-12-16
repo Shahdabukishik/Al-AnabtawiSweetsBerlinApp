@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from "react";
 import { Text, type TextProps } from "react-native";
-import { colors, typography, type ColorToken } from "@/theme";
+import { typography, useThemeColors, type ColorToken } from "@/theme";
 
 type AppTextProps = PropsWithChildren<TextProps> & {
   variant?: keyof typeof typography.fontSize;
@@ -8,10 +8,11 @@ type AppTextProps = PropsWithChildren<TextProps> & {
 };
 
 export function AppText({ variant = "md", tone = "text", style, children, ...props }: AppTextProps) {
+  const themeColors = useThemeColors();
   return (
     <Text
       {...props}
-      style={[{ color: colors.light[tone], fontSize: typography.fontSize[variant] }, style]}
+      style={[{ color: themeColors[tone], fontSize: typography.fontSize[variant] }, style]}
     >
       {children}
     </Text>
