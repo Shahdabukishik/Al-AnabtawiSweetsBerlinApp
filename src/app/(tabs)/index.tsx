@@ -1,6 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   Image,
   Modal,
   Pressable,
@@ -12,155 +13,25 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomNavBar } from "@/components/layout/BottomNavBar";
-
-type Lang = "en" | "de";
-type Tab = "home" | "menu" | "cart" | "account" | "admin" | "finder";
-type Category = "hot" | "room" | "cold" | "baklava" | "maamoul" | "cakes" | "custom";
-type Product = {
-  id: string;
-  name: string;
-  de: string;
-  description: string;
-  descriptionDe: string;
-  category: Category;
-  price: number;
-  image: string;
-  vegan: boolean;
-};
-type CartItem = {
-  product: Product;
-  weight: string;
-  syrup: string;
-  price: number;
-  quantity: number;
-};
+import { DISTRICTS, FAKE_AUTH_USERS, WEIGHTS } from "@/features/store/seed-data";
+import {
+  CartItem,
+  Category,
+  Lang,
+  Order,
+  PaymentMethod,
+  Product,
+  Tab,
+  UserRole,
+} from "@/features/store/types";
+import { useAppStore } from "@/features/store/use-app-store";
+import { AccountantView } from "@/features/views/AccountantView";
+import { AdminView } from "@/features/views/AdminView";
+import { DriverView } from "@/features/views/DriverView";
+import { EmployeeView } from "@/features/views/EmployeeView";
 
 const PREVIEW =
   "https://app-c6yk4k4xzt7a55776pkrtkmtjql5wv5fv5v3x42nikgmbg7oo66a.makeproxy-c.figma.site";
-const products: Product[] = [
-  {
-    id: "kunafa",
-    name: "Hot Nabulsi Kunafa",
-    de: "Heiße Nabulsi-Kunafa",
-    description: "Crisp kataifi pastry, warm sweet cheese and roasted pistachio.",
-    descriptionDe: "Knuspriger Kadaifi-Teig, warmer süßer Käse und geröstete Pistazien.",
-    category: "hot",
-    price: 3.5,
-    image: "kunafa.jpg",
-    vegan: false,
-  },
-  {
-    id: "baklava",
-    name: "Pistachio Baklava Squares",
-    de: "Pistazien-Baklava",
-    description: "Hand-layered phyllo, premium pistachios and aromatic blossom syrup.",
-    descriptionDe: "Handgeschichteter Filoteig, feine Pistazien und aromatischer Blütensirup.",
-    category: "baklava",
-    price: 3.5,
-    image: "baklava.jpg",
-    vegan: true,
-  },
-  {
-    id: "mabroumeh",
-    name: "Rolled Pistachio Mabroumeh",
-    de: "Pistazien-Mabroumeh",
-    description: "Golden shredded pastry rolled tightly around whole pistachios.",
-    descriptionDe: "Goldener Fadenteig, eng um ganze Pistazien gerollt.",
-    category: "baklava",
-    price: 3.5,
-    image: "mabroumeh.jpg",
-    vegan: true,
-  },
-  {
-    id: "cashew",
-    name: "Crispy Cashew Fingers",
-    de: "Knusprige Cashew-Finger",
-    description: "Delicate crisp pastry fingers with a generous roasted cashew filling.",
-    descriptionDe:
-      "Zarte knusprige Teigfinger mit einer großzügigen Füllung aus gerösteten Cashews.",
-    category: "baklava",
-    price: 3.5,
-    image: "cashew.jpg",
-    vegan: true,
-  },
-  {
-    id: "barazek",
-    name: "Sesame & Pistachio Barazek Cookies",
-    de: "Barazek mit Sesam und Pistazien",
-    description: "Crisp sesame cookies topped with roasted pistachios.",
-    descriptionDe: "Knusprige Sesamkekse mit gerösteten Pistazien.",
-    category: "maamoul",
-    price: 3.5,
-    image: "barazek.jpg",
-    vegan: true,
-  },
-  {
-    id: "date-maamoul",
-    name: "Palestinian Date-Filled Maamoul",
-    de: "Palästinensisches Dattel-Maamoul",
-    description: "Hand-pressed semolina cookies filled with naturally sweet date paste.",
-    descriptionDe: "Handgepresste Grießkekse mit natürlich süßer Dattelfüllung.",
-    category: "maamoul",
-    price: 3.5,
-    image: "date-maamoul.jpg",
-    vegan: true,
-  },
-  {
-    id: "walnut-maamoul",
-    name: "Walnut Maamoul",
-    de: "Walnuss-Maamoul",
-    description: "Tender molded semolina pastry with spiced roasted walnuts.",
-    descriptionDe: "Zartes geformtes Grießgebäck mit gewürzten gerösteten Walnüssen.",
-    category: "maamoul",
-    price: 3.5,
-    image: "walnut-maamoul.jpg",
-    vegan: true,
-  },
-  {
-    id: "gift-tin",
-    name: "Luxury Assorted Oriental Gift Tin",
-    de: "Luxuriöse orientalische Geschenkdose",
-    description: "A premium selection of baklava, maamoul and pistachio specialities.",
-    descriptionDe: "Eine Premiumauswahl aus Baklava, Maamoul und Pistazienspezialitäten.",
-    category: "room",
-    price: 3.5,
-    image: "gift-tin.jpg",
-    vegan: false,
-  },
-  {
-    id: "pistachio-cake",
-    name: "Pistachio Cream Cake",
-    de: "Pistaziencremetorte",
-    description: "Silky pistachio cream, tender sponge and a crown of roasted nuts.",
-    descriptionDe: "Seidige Pistaziencreme, zarter Biskuit und geröstete Nüsse.",
-    category: "cakes",
-    price: 3.5,
-    image: "pistachio-cake.jpg",
-    vegan: false,
-  },
-  {
-    id: "chocolate-cake",
-    name: "Rich Chocolate Ganache Cake",
-    de: "Schokoladen-Ganache-Torte",
-    description: "Deep cocoa sponge layered with glossy, rich chocolate ganache.",
-    descriptionDe: "Intensiver Kakaobiskuit mit glänzender, reichhaltiger Ganache.",
-    category: "cakes",
-    price: 3.5,
-    image: "chocolate-cake.jpg",
-    vegan: false,
-  },
-  {
-    id: "custom-cake",
-    name: "Custom Celebration & Occasion Cake",
-    de: "Individuelle Fest- & Anlass-Torte",
-    description: "A made-to-order centrepiece tailored to your celebration and flavour wishes.",
-    descriptionDe: "Eine individuelle Torte nach deinen Fest- und Geschmackswünschen.",
-    category: "custom",
-    price: 3.5,
-    image: "custom-cake.jpg",
-    vegan: false,
-  },
-];
 
 const translations = {
   en: {
@@ -168,7 +39,10 @@ const translations = {
     menu: "Menu",
     cart: "Cart",
     account: "Account",
-    admin: "Admin Panel",
+    admin: "Admin",
+    employee: "Employee",
+    accountant: "Finance",
+    driver: "Driver",
     hero: "Palestinian craft, baked for Berlin.",
     heroSub:
       "Hand-layered baklava, warm kunafa and celebration cakes from a family tradition since 1983.",
@@ -200,8 +74,8 @@ const translations = {
     checkout: "Berlin delivery checkout",
     name: "Customer name",
     mobile: "German mobile number",
-    address: "Street address",
-    district: "Berlin district",
+    village: "Village / street description",
+    district: "Berlin delivery place",
     payment: "Payment method",
     cash: "Cash",
     card: "Card on delivery",
@@ -216,13 +90,6 @@ const translations = {
     intro: "Save your Berlin address and see every order in one place.",
     logout: "Sign out",
     history: "Order history",
-    operations: "Berlin operations",
-    liveOrders: "Live orders",
-    sales: "Total sales",
-    active: "Active orders",
-    catalog: "Product availability & pricing",
-    available: "Available",
-    unavailable: "Unavailable",
     q1: "How do you prefer your dessert served?",
     q2: "Which flavor profile excites you most?",
     q3: "How sweet do you like your treats?",
@@ -235,7 +102,10 @@ const translations = {
     menu: "Menü",
     cart: "Warenkorb",
     account: "Konto",
-    admin: "Adminbereich",
+    admin: "Admin",
+    employee: "Team",
+    accountant: "Finanzen",
+    driver: "Fahrer",
     hero: "Palästinensisches Handwerk für Berlin.",
     heroSub:
       "Handgeschichtetes Baklava, warme Kunafa und Festtagstorten aus Familientradition seit 1983.",
@@ -267,8 +137,8 @@ const translations = {
     checkout: "Lieferung in Berlin",
     name: "Kundenname",
     mobile: "Deutsche Mobilnummer",
-    address: "Straße und Hausnummer",
-    district: "Berliner Bezirk",
+    village: "Ort / Straßenbeschreibung",
+    district: "Berliner Lieferbezirk",
     payment: "Zahlungsart",
     cash: "Barzahlung",
     card: "Kartenzahlung bei Lieferung",
@@ -283,13 +153,6 @@ const translations = {
     intro: "Speichere deine Berliner Adresse und behalte alle Bestellungen im Blick.",
     logout: "Abmelden",
     history: "Bestellverlauf",
-    operations: "Berlin Betrieb",
-    liveOrders: "Live-Bestellungen",
-    sales: "Gesamtumsatz",
-    active: "Aktive Bestellungen",
-    catalog: "Verfügbarkeit & Preise",
-    available: "Verfügbar",
-    unavailable: "Nicht verfügbar",
     q1: "Wie genießt du dein Dessert am liebsten?",
     q2: "Welches Geschmacksprofil begeistert dich?",
     q3: "Wie süß magst du deine Leckereien?",
@@ -298,14 +161,7 @@ const translations = {
     result: "Deine perfekte Empfehlung",
   },
 } as const;
-const weights = [
-  "½ oz · نص أوقية · ~100g",
-  "1 oz · أوقية · ~200g",
-  "0.5 kg · نص كيلو",
-  "1.0 kg · كيلو",
-  "1.5 kg · كيلو ونص",
-];
-const weightPrices = [3.5, 6.5, 15, 28, 40];
+
 const categoryOrder: ("all" | Category)[] = [
   "all",
   "hot",
@@ -332,18 +188,23 @@ const quizAnswers = [
   ["Lightly Sweetened", "Control My Own Syrup (Side Jug)", "Classic Rich Sweetness"],
   ["Halal / No Restrictions", "100% Vegan (Plant-Based)"],
 ];
-const districts = [
-  "Neukölln / Sonnenallee",
-  "Kreuzberg",
-  "Mitte",
-  "Charlottenburg",
-  "Prenzlauer Berg",
-  "Friedrichshain",
-];
 const money = (price: number) => `€ ${price.toFixed(2)}`;
 
 export default function Storefront() {
   const insets = useSafeAreaInsets();
+  const {
+    session,
+    roleAccess,
+    cardLayout,
+    products,
+    orders,
+    signIn,
+    switchRole,
+    signOut,
+    placeOrder,
+    submitOrderFeedback,
+  } = useAppStore();
+
   const [lang, setLang] = useState<Lang>("en");
   const [tab, setTab] = useState<Tab>("home");
   const [filter, setFilter] = useState<"all" | Category>("all");
@@ -355,14 +216,38 @@ export default function Storefront() {
   const [quizStep, setQuizStep] = useState(0);
   const [answers, setAnswers] = useState<number[]>([]);
   const [confirmed, setConfirmed] = useState<string | null>(null);
+
+  // Checkout controlled fields
+  const [customerName, setCustomerName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [district, setDistrict] = useState<string>(DISTRICTS[0]);
+  const [villageDescription, setVillageDescription] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+
+  // Auth controlled fields
   const [authMode, setAuthMode] = useState<"signIn" | "signUp">("signIn");
-  const [user, setUser] = useState<string | null>(null);
   const [email, setEmail] = useState("");
-  const [prices, setPrices] = useState<Record<string, number>>({});
+  const [password, setPassword] = useState("");
+
+  // Client feedback flying template state
+  const [feedbackOrder, setFeedbackOrder] = useState<Order | null>(null);
+  const [feedbackRating, setFeedbackRating] = useState<number>(5);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [isConfirmingOrder, setIsConfirmingOrder] = useState(false);
+  const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
+  const [accountModal, setAccountModal] = useState<"none" | "info" | "role">("none");
+
   const tx = translations[lang];
+  const homeProducts = useMemo(
+    () => products.filter((p) => p.available && p.showOnHome),
+    [products],
+  );
   const visibleProducts = useMemo(
-    () => products.filter((p) => filter === "all" || p.category === filter),
-    [filter],
+    () =>
+      products.filter(
+        (p) => p.available && p.showOnMenu && (filter === "all" || p.category === filter),
+      ),
+    [products, filter],
   );
   const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -374,8 +259,19 @@ export default function Storefront() {
         : answers[1] === 2
           ? products[5]
           : products[8];
-  const chosenWeight = weights[weight] ?? weights[0]!;
-  const chosenPrice = weightPrices[weight] ?? weightPrices[0]!;
+  const chosenWeight = WEIGHTS[weight] ?? WEIGHTS[0];
+  const chosenPrice = selected ? (selected.pricesBySize[weight] ?? selected.pricesBySize[0] ?? 0) : 0;
+
+  const extraTab =
+    session?.role === "admin"
+      ? "admin"
+      : session?.role === "employee" && roleAccess.employee.enabled
+        ? "employee"
+        : session?.role === "accountant" && roleAccess.accountant.enabled
+          ? "accountant"
+          : session?.role === "driver" && roleAccess.driver.enabled
+            ? "driver"
+            : null;
 
   const navigate = (next: Tab) => {
     setTab(next);
@@ -388,24 +284,38 @@ export default function Storefront() {
   };
   const addToCart = (product = selected) => {
     if (!product) return;
+    const price = product.pricesBySize[weight] ?? product.pricesBySize[0] ?? 0;
     const itemKey = `${product.id}:${weight}:${syrup}`;
     setCart((current) => {
       const existing = current.find(
-        (item) => `${item.product.id}:${weights.indexOf(item.weight)}:${item.syrup}` === itemKey,
+        (item) => `${item.product.id}:${item.weightIndex}:${item.syrup}` === itemKey,
       );
       if (existing)
         return current.map((item) =>
-          `${item.product.id}:${weights.indexOf(item.weight)}:${item.syrup}` === itemKey
+          `${item.product.id}:${item.weightIndex}:${item.syrup}` === itemKey
             ? { ...item, quantity: item.quantity + 1 }
             : item,
         );
       return [
         ...current,
-        { product, weight: chosenWeight, syrup, price: chosenPrice, quantity: 1 },
+        { product, weightIndex: weight, weight: chosenWeight, syrup, price, quantity: 1 },
       ];
     });
     setSelected(null);
     navigate("cart");
+  };
+
+  const handleSignIn = (targetEmail: string) => {
+    if (!targetEmail.trim()) return;
+    signIn(targetEmail);
+    const matched = FAKE_AUTH_USERS.find(
+      (u) => u.email.toLowerCase() === targetEmail.trim().toLowerCase(),
+    );
+    if (matched?.role === "admin") navigate("admin");
+    else if (matched?.role === "employee" && roleAccess.employee.enabled) navigate("employee");
+    else if (matched?.role === "accountant" && roleAccess.accountant.enabled)
+      navigate("accountant");
+    else if (matched?.role === "driver" && roleAccess.driver.enabled) navigate("driver");
   };
 
   const button = (label: string, action: () => void, filled = false, style?: object) => (
@@ -417,28 +327,43 @@ export default function Storefront() {
   const eyebrow = (text: string) => <Text style={styles.eyebrow}>{text}</Text>;
   const imageSource = (file: string) => ({ uri: `${PREVIEW}/assets/products/${file}` });
 
-  const productCards = (items: Product[]) => (
-    <View style={styles.grid}>
-      {items.map((p) => (
-        <View key={p.id} style={styles.productCard}>
-          <Image source={imageSource(p.image)} style={styles.productImage} resizeMode="cover" />
-          <View style={styles.productInfo}>
-            <Text style={styles.productName}>{lang === "en" ? p.name : p.de}</Text>
-            <Text style={styles.bodySmall}>{lang === "en" ? p.description : p.descriptionDe}</Text>
-            <View style={styles.cardAddRow}>
-              <Text style={styles.price}>
-                {tx ? (lang === "en" ? "from " : "ab ") : ""}
-                {money(prices[p.id] ?? p.price)}
-              </Text>
-              <Pressable onPress={() => openProduct(p)} style={styles.cardAddButton}>
-                <Feather name="plus" size={18} color={C.white} />
-              </Pressable>
-            </View>
-          </View>
+  const renderCard = (p: Product, horizontal: boolean) => (
+    <View key={p.id} style={[styles.productCard, horizontal && styles.productCardHorizontal]}>
+      <Image source={imageSource(p.image)} style={styles.productImage} resizeMode="cover" />
+      <View style={styles.productInfo}>
+        <Text style={styles.productName} numberOfLines={2}>
+          {lang === "en" ? p.name : p.de}
+        </Text>
+        <Text style={styles.bodySmall} numberOfLines={horizontal ? 2 : 3}>
+          {lang === "en" ? p.description : p.descriptionDe}
+        </Text>
+        <View style={styles.cardAddRow}>
+          <Text style={styles.price}>
+            {lang === "en" ? "from " : "ab "}
+            {money(p.pricesBySize[0] ?? 0)}
+          </Text>
+          <Pressable onPress={() => openProduct(p)} style={styles.cardAddButton}>
+            <Feather name="plus" size={18} color={C.white} />
+          </Pressable>
         </View>
-      ))}
+      </View>
     </View>
   );
+
+  const productCards = (items: Product[]) => {
+    if (cardLayout === "horizontal") {
+      return (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.horizontalCardsContent}
+        >
+          {items.map((p) => renderCard(p, true))}
+        </ScrollView>
+      );
+    }
+    return <View style={styles.grid}>{items.map((p) => renderCard(p, false))}</View>;
+  };
 
   const homeScreen = () => (
     <>
@@ -493,7 +418,7 @@ export default function Storefront() {
           </View>
           {button(`${tx.menu} →`, () => navigate("menu"), false, styles.fixedMenuButton)}
         </View>
-        {productCards(products.slice(0, 4))}
+        {productCards(homeProducts)}
       </View>
     </>
   );
@@ -589,49 +514,203 @@ export default function Storefront() {
           </View>
           <View style={styles.cardBlock}>
             <Text style={styles.blockHeading}>{tx.checkout}</Text>
-            <Field label={tx.name} />
-            <Field label={tx.mobile} keyboardType="phone-pad" />
-            <Field label={tx.address} />
+            <Text style={styles.fieldLabel}>{tx.name}</Text>
+            <TextInput
+              placeholder={tx.name}
+              value={customerName}
+              onChangeText={setCustomerName}
+              style={styles.input}
+            />
+            <Text style={styles.fieldLabel}>{tx.mobile}</Text>
+            <TextInput
+              placeholder={tx.mobile}
+              value={phone}
+              onChangeText={setPhone}
+              keyboardType="phone-pad"
+              style={styles.input}
+            />
             <Text style={styles.fieldLabel}>{tx.district}</Text>
             <View style={styles.wrap}>
-              {districts.map((d) => button(d, () => {}, false, styles.optionButton))}
+              {DISTRICTS.map((d) => (
+                <Pressable
+                  key={d}
+                  onPress={() => setDistrict(d)}
+                  style={[styles.button, styles.optionButton, district === d && styles.activeChoice]}
+                >
+                  <Text style={[styles.buttonText, district === d && styles.activeChoiceText]}>
+                    {d}
+                  </Text>
+                </Pressable>
+              ))}
             </View>
+            <Text style={styles.fieldLabel}>{tx.village}</Text>
+            <TextInput
+              placeholder={
+                lang === "en"
+                  ? "Street, building, floor, entrance notes..."
+                  : "Straße, Hausnummer, Etage..."
+              }
+              value={villageDescription}
+              onChangeText={setVillageDescription}
+              multiline
+              style={styles.input}
+            />
             <Text style={styles.fieldLabel}>{tx.payment}</Text>
             <View style={styles.wrap}>
-              {button(tx.cash, () => {}, false, styles.optionButton)}
-              {button(tx.card, () => {}, false, styles.optionButton)}
+              <Pressable
+                onPress={() => setPaymentMethod("cash")}
+                style={[
+                  styles.button,
+                  styles.optionButton,
+                  paymentMethod === "cash" && styles.activeChoice,
+                ]}
+              >
+                <Text
+                  style={[styles.buttonText, paymentMethod === "cash" && styles.activeChoiceText]}
+                >
+                  {tx.cash}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setPaymentMethod("card")}
+                style={[
+                  styles.button,
+                  styles.optionButton,
+                  paymentMethod === "card" && styles.activeChoice,
+                ]}
+              >
+                <Text
+                  style={[styles.buttonText, paymentMethod === "card" && styles.activeChoiceText]}
+                >
+                  {tx.card}
+                </Text>
+              </Pressable>
             </View>
-            {button(
-              tx.confirm,
-              () => {
-                setConfirmed(`ANB-2026-${Math.floor(1000 + Math.random() * 9000)}`);
-                setCart([]);
-              },
-              true,
-            )}
+            <Pressable
+              disabled={isConfirmingOrder}
+              onPress={() => {
+                if (isConfirmingOrder) return;
+                setIsConfirmingOrder(true);
+                const snapshotItems = cart.map((c) => ({
+                  productId: c.product.id,
+                  name: c.product.name,
+                  weight: c.weight,
+                  syrup: c.syrup,
+                  quantity: c.quantity,
+                  price: c.price,
+                }));
+                const snapshotTotal = total;
+                setTimeout(() => {
+                  const newId = placeOrder({
+                    customerName,
+                    phone,
+                    district,
+                    villageDescription,
+                    paymentMethod,
+                    items: snapshotItems,
+                    total: snapshotTotal,
+                  });
+                  setConfirmed(newId);
+                  setCart([]);
+                  setIsConfirmingOrder(false);
+                }, 1000);
+              }}
+              style={[styles.button, styles.filledButton]}
+            >
+              {isConfirmingOrder ? (
+                <ActivityIndicator size="small" color={C.white} />
+              ) : (
+                <Text style={[styles.buttonText, styles.filledButtonText]}>{tx.confirm}</Text>
+              )}
+            </Pressable>
           </View>
         </>
       )}
     </View>
   );
 
+  const openFeedbackTemplate = (order: Order, star: number) => {
+    setFeedbackOrder(order);
+    setFeedbackRating(star);
+    setFeedbackText(order.feedbackText ?? "");
+  };
+
   const accountScreen = () => {
-    if (user) {
+    if (session) {
+      const clientOrders = orders.filter(
+        (o) =>
+          o.customerEmail?.toLowerCase() === session.email.toLowerCase() ||
+          session.role === "client",
+      );
       return (
         <View style={styles.sectionNarrow}>
           {eyebrow(tx.account)}
           {title(tx.profile)}
-          <View style={styles.accountGrid}>
-            <View style={styles.cardBlock}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{user.charAt(0).toUpperCase()}</Text>
-              </View>
-              <Text style={styles.blockHeading}>{user}</Text>
-              <Text style={styles.body}>{tx.intro}</Text>
-              <Text style={styles.fieldLabel}>{tx.history}</Text>
-              <Text style={styles.bodySmall}>{tx.empty}</Text>
-              {button(tx.logout, () => setUser(null))}
+          <Pressable onPress={() => setAccountModal("info")} style={styles.userNameOnlyCard}>
+            <View style={styles.avatarSmall}>
+              <Text style={styles.avatarSmallText}>{session.name.charAt(0).toUpperCase()}</Text>
             </View>
+            <Text style={styles.userNameOnlyText}>{session.name}</Text>
+            <Feather name="chevron-right" size={20} color={C.gold} />
+          </Pressable>
+
+          <View style={styles.cardBlock}>
+            <Text style={styles.blockHeading}>{tx.history}</Text>
+            {clientOrders.length === 0 ? (
+              <Text style={styles.bodySmall}>{tx.empty}</Text>
+            ) : (
+              clientOrders.map((order) => (
+                <View key={order.id} style={styles.orderHistoryItem}>
+                  <View style={styles.orderHistoryTop}>
+                    <Text style={styles.productName}>#{order.id}</Text>
+                    <Text style={styles.price}>{money(order.total)}</Text>
+                  </View>
+                  <Text style={styles.bodySmall}>
+                    {order.district} ·{" "}
+                    {order.status === "assigned_to_driver"
+                      ? lang === "en"
+                        ? "Assigned to Driver"
+                        : "Fahrer zugewiesen"
+                      : order.status === "delivered"
+                        ? lang === "en"
+                          ? "Delivered"
+                          : "Geliefert"
+                        : lang === "en"
+                          ? "Not Processed"
+                          : "Unbearbeitet"}{" "}
+                    · {order.createdAt}
+                  </Text>
+                  {order.status === "delivered" && !order.rating && (
+                    <View style={styles.ratePrompt}>
+                      <Text style={styles.ratePromptTitle}>
+                        {lang === "en"
+                          ? "Delivered! How was your experience?"
+                          : "Geliefert! Wie war deine Erfahrung?"}
+                      </Text>
+                      <View style={styles.starsRow}>
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <Pressable
+                            key={star}
+                            onPress={() => openFeedbackTemplate(order, star)}
+                            style={styles.starButton}
+                          >
+                            <Text style={styles.starButtonText}>{star} ★</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
+                  )}
+                  {typeof order.rating === "number" && (
+                    <View style={styles.savedFeedback}>
+                      <Text style={styles.savedStars}>{"★".repeat(order.rating)}</Text>
+                      {order.feedbackText ? (
+                        <Text style={styles.bodySmall}>{order.feedbackText}</Text>
+                      ) : null}
+                    </View>
+                  )}
+                </View>
+              ))
+            )}
           </View>
         </View>
       );
@@ -655,10 +734,16 @@ export default function Storefront() {
             style={styles.input}
           />
           <Text style={styles.fieldLabel}>{tx.password}</Text>
-          <TextInput placeholder={tx.password} secureTextEntry style={styles.input} />
+          <TextInput
+            placeholder={tx.password}
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            style={styles.input}
+          />
           {button(
             authMode === "signIn" ? tx.signIn : tx.signUp,
-            () => email.trim() && setUser(email.trim()),
+            () => handleSignIn(email),
             true,
             styles.authSubmitButton,
           )}
@@ -668,70 +753,29 @@ export default function Storefront() {
           >
             <Text style={styles.linkText}>{authMode === "signIn" ? tx.signUp : tx.signIn}</Text>
           </Pressable>
+
+          <View style={styles.quickTestBox}>
+            <Text style={styles.quickTestLabel}>Quick Test Login (Fake Auth)</Text>
+            <View style={styles.quickTestRow}>
+              {FAKE_AUTH_USERS.map((u) => (
+                <Pressable
+                  key={u.role}
+                  onPress={() => {
+                    setEmail(u.email);
+                    setPassword(u.password);
+                    handleSignIn(u.email);
+                  }}
+                  style={styles.quickTestChip}
+                >
+                  <Text style={styles.quickTestChipText}>{u.role}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
         </View>
       </View>
     );
   };
-
-  const adminScreen = () => (
-    <View style={styles.sectionNarrow}>
-      {eyebrow("Al-Anabtawi · Berlin")}
-      {title(tx.operations)}
-      <View style={styles.metricRow}>
-        {[
-          { label: tx.liveOrders, value: "0" },
-          { label: tx.sales, value: money(0) },
-          { label: tx.active, value: "0" },
-        ].map(({ label, value }) => (
-          <View key={label} style={styles.metric}>
-            <Text style={styles.metricLabel}>{label}</Text>
-            <Text style={styles.metricValue}>{value}</Text>
-          </View>
-        ))}
-      </View>
-      <View style={styles.cardBlock}>
-        <Text style={styles.blockHeading}>{tx.liveOrders}</Text>
-        <Text style={styles.body}>
-          {lang === "en" ? "No orders yet." : "Noch keine Bestellungen."}
-        </Text>
-      </View>
-      <View style={styles.cardBlock}>
-        <Text style={styles.blockHeading}>{tx.catalog}</Text>
-        {products.map((p) => (
-          <View key={p.id} style={styles.adminProduct}>
-            <Image source={imageSource(p.image)} style={styles.adminImage} />
-            <View style={styles.adminMeta}>
-              <Text style={styles.productName}>{lang === "en" ? p.name : p.de}</Text>
-              <TextInput
-                defaultValue={String(prices[p.id] ?? p.price)}
-                keyboardType="decimal-pad"
-                onEndEditing={(e) =>
-                  setPrices((x) => ({ ...x, [p.id]: Number(e.nativeEvent.text) }))
-                }
-                style={styles.priceInput}
-              />
-            </View>
-            <Pressable
-              onPress={() =>
-                setPrices((x) => ({
-                  ...x,
-                  [`${p.id}-unavailable`]: x[`${p.id}-unavailable`] ? 0 : 1,
-                }))
-              }
-              style={[
-                styles.availability,
-                prices[`${p.id}-unavailable`] ? styles.unavailable : null,
-              ]}
-            >
-              <Text style={styles.availabilityText}>
-                {prices[`${p.id}-unavailable`] ? tx.unavailable : tx.available}
-              </Text>
-            </Pressable>
-          </View>
-        ))}
-      </View>
-    </View>
-  );
 
   const finderScreen = () => (
     <View style={styles.sectionNarrow}>
@@ -804,21 +848,25 @@ export default function Storefront() {
           </Pressable>
         </View>
       </View>
+
       <ScrollView
         style={styles.page}
         contentContainerStyle={[
           styles.pageContent,
           { paddingBottom: 92 + Math.max(insets.bottom, 8) },
-          tab === "account" && !user && styles.pageContentCentered,
+          tab === "account" && !session && styles.pageContentCentered,
         ]}
       >
         {tab === "home" && homeScreen()}
         {tab === "menu" && menuScreen()}
         {tab === "cart" && cartScreen()}
         {tab === "account" && accountScreen()}
-        {tab === "admin" && adminScreen()}
+        {tab === "admin" && <AdminView lang={lang} />}
+        {tab === "employee" && <EmployeeView lang={lang} />}
+        {tab === "accountant" && <AccountantView lang={lang} />}
+        {tab === "driver" && <DriverView lang={lang} />}
         {tab === "finder" && finderScreen()}
-        {!(tab === "account" && !user) && (
+        {!(tab === "account" && !session) && (
           <View style={styles.footer}>
             <Image
               source={{ uri: `${PREVIEW}/assets/anabtawi-logo.png` }}
@@ -836,25 +884,135 @@ export default function Storefront() {
           </View>
         )}
       </ScrollView>
+
       <BottomNavBar
         activeTab={tab}
         bottomInset={insets.bottom}
         cartCount={cartCount}
+        extraTab={extraTab}
         labels={{
           home: tx.home,
           menu: tx.menu,
           cart: tx.cart,
           account: tx.account,
+          admin: tx.admin,
+          employee: tx.employee,
+          accountant: tx.accountant,
+          driver: tx.driver,
         }}
         onSelect={navigate}
       />
+
+      {/* Flying User Info & Role Selection Modals */}
+      <Modal
+        visible={session !== null && accountModal !== "none"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAccountModal("none")}
+      >
+        <View style={styles.centerModalBackdrop}>
+          {accountModal === "info" && session && (
+            <View style={styles.flyingAuthCard}>
+              <Pressable onPress={() => setAccountModal("none")} style={styles.close}>
+                <Feather name="x" size={20} color={C.brown} />
+              </Pressable>
+              <View style={styles.profileTop}>
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>{session.name.charAt(0).toUpperCase()}</Text>
+                </View>
+                <View style={styles.profileMeta}>
+                  <Text style={styles.blockHeading}>{session.name}</Text>
+                  <Text style={styles.bodySmall}>{session.email}</Text>
+                  <View style={styles.rolePill}>
+                    <Text style={styles.rolePillText}>{session.role.toUpperCase()}</Text>
+                  </View>
+                </View>
+              </View>
+              <Pressable
+                onPress={() => setAccountModal("role")}
+                style={[styles.button, styles.filledButton, styles.authSubmitButton]}
+              >
+                <Text style={[styles.buttonText, styles.filledButtonText]}>
+                  {lang === "en" ? "Role" : "Rolle"}
+                </Text>
+              </Pressable>
+              {extraTab &&
+                button(
+                  `${lang === "en" ? "Open" : "Öffnen"} ${tx[extraTab]}`,
+                  () => {
+                    setAccountModal("none");
+                    navigate(extraTab);
+                  },
+                  false,
+                  styles.authSubmitButton,
+                )}
+              {button(
+                tx.logout,
+                () => {
+                  setAccountModal("none");
+                  signOut();
+                  navigate("account");
+                },
+                false,
+                styles.authSubmitButton,
+              )}
+            </View>
+          )}
+
+          {accountModal === "role" && session && (
+            <View style={styles.flyingAuthCard}>
+              <Pressable onPress={() => setAccountModal("info")} style={styles.close}>
+                <Feather name="x" size={20} color={C.brown} />
+              </Pressable>
+              <Text style={styles.authTitle}>{lang === "en" ? "Select Role" : "Rolle wählen"}</Text>
+              <Text style={styles.authIntro}>
+                {lang === "en"
+                  ? "Choose a role to preview its workspace."
+                  : "Wähle eine Rolle aus."}
+              </Text>
+              {(["client", "admin", "employee", "accountant", "driver"] as UserRole[]).map(
+                (roleItem) => {
+                  const isCurrent = session.role === roleItem;
+                  return (
+                    <Pressable
+                      key={roleItem}
+                      onPress={() => {
+                        switchRole(roleItem);
+                        setAccountModal("none");
+                        if (roleItem === "admin") navigate("admin");
+                        else if (roleItem === "employee" && roleAccess.employee.enabled)
+                          navigate("employee");
+                        else if (roleItem === "accountant" && roleAccess.accountant.enabled)
+                          navigate("accountant");
+                        else if (roleItem === "driver" && roleAccess.driver.enabled)
+                          navigate("driver");
+                        else navigate("account");
+                      }}
+                      style={[styles.selectOption, isCurrent && styles.selectOptionActive]}
+                    >
+                      <Text style={styles.roleOptionLabel}>{roleItem}</Text>
+                      <Feather
+                        name={isCurrent ? "check-circle" : "circle"}
+                        size={18}
+                        color={C.gold}
+                      />
+                    </Pressable>
+                  );
+                },
+              )}
+            </View>
+          )}
+        </View>
+      </Modal>
+
+      {/* Story Modal */}
       <Modal
         visible={storyOpen}
         transparent
         animationType="fade"
         onRequestClose={() => setStoryOpen(false)}
       >
-        <View style={styles.storyModalBackdrop}>
+        <View style={styles.centerModalBackdrop}>
           <View style={styles.storyModalCard}>
             <Pressable onPress={() => setStoryOpen(false)} style={styles.close}>
               <Feather name="x" size={22} color={C.brown} />
@@ -873,6 +1031,86 @@ export default function Storefront() {
           </View>
         </View>
       </Modal>
+
+      {/* Flying Feedback Modal */}
+      <Modal
+        visible={feedbackOrder !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFeedbackOrder(null)}
+      >
+        <View style={styles.centerModalBackdrop}>
+          <View style={styles.flyingFeedbackCard}>
+            <Pressable onPress={() => setFeedbackOrder(null)} style={styles.close}>
+              <Feather name="x" size={20} color={C.brown} />
+            </Pressable>
+            <Text style={styles.authTitle}>
+              {lang === "en" ? "Share your feedback" : "Dein Feedback"}
+            </Text>
+            <Text style={styles.authIntro}>
+              {feedbackOrder ? `#${feedbackOrder.id}` : ""} · {feedbackRating} / 5 ★
+            </Text>
+            <View style={styles.starsRowCenter}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <Pressable
+                  key={star}
+                  onPress={() => setFeedbackRating(star)}
+                  style={[
+                    styles.starSelectPill,
+                    feedbackRating === star && styles.starSelectPillActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.starSelectText,
+                      feedbackRating === star && styles.starSelectTextActive,
+                    ]}
+                  >
+                    {star} ★
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              placeholder={
+                lang === "en"
+                  ? "Tell us about the sweets and delivery..."
+                  : "Wie waren die Süßigkeiten und die Lieferung?"
+              }
+              value={feedbackText}
+              onChangeText={setFeedbackText}
+              multiline
+              style={styles.feedbackInput}
+            />
+            <Pressable
+              disabled={isSubmittingFeedback}
+              onPress={() => {
+                if (!feedbackOrder || isSubmittingFeedback) return;
+                setIsSubmittingFeedback(true);
+                const targetId = feedbackOrder.id;
+                const ratingVal = feedbackRating;
+                const textVal = feedbackText;
+                setTimeout(() => {
+                  submitOrderFeedback(targetId, ratingVal, textVal);
+                  setIsSubmittingFeedback(false);
+                  setFeedbackOrder(null);
+                }, 1000);
+              }}
+              style={[styles.button, styles.filledButton, styles.authSubmitButton]}
+            >
+              {isSubmittingFeedback ? (
+                <ActivityIndicator size="small" color={C.white} />
+              ) : (
+                <Text style={[styles.buttonText, styles.filledButtonText]}>
+                  {lang === "en" ? "Submit Feedback" : "Feedback absenden"}
+                </Text>
+              )}
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Product Detail Modal */}
       <Modal
         visible={selected !== null}
         transparent
@@ -900,14 +1138,14 @@ export default function Storefront() {
                       {lang === "en" ? selected.description : selected.descriptionDe}
                     </Text>
                     <Text style={styles.fieldLabel}>{tx.weight}</Text>
-                    {weights.map((w, i) => (
+                    {WEIGHTS.map((w, i) => (
                       <Pressable
                         key={w}
                         onPress={() => setWeight(i)}
                         style={[styles.selectOption, i === weight && styles.selectOptionActive]}
                       >
                         <Text style={styles.productName}>{w}</Text>
-                        <Text style={styles.price}>{money(weightPrices[i] ?? 0)}</Text>
+                        <Text style={styles.price}>{money(selected.pricesBySize[i] ?? 0)}</Text>
                       </Pressable>
                     ))}
                     <Text style={styles.fieldLabel}>{tx.syrup}</Text>
@@ -941,25 +1179,11 @@ export default function Storefront() {
   );
 }
 
-function Field({ label, keyboardType }: { label: string; keyboardType?: "default" | "phone-pad" }) {
-  return (
-    <>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput
-        placeholder={label}
-        keyboardType={keyboardType ?? "default"}
-        style={styles.input}
-      />
-    </>
-  );
-}
-
 const C = {
   sand: "#E8DEC8",
   cream: "#F3ECE0",
   brown: "#3B2314",
   gold: "#B88A3E",
-  bronze: "#C59B27",
   white: "#FFFFFF",
 };
 const styles = StyleSheet.create({
@@ -1070,7 +1294,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   storyShortcutTitle: { color: C.brown, fontSize: 17, fontWeight: "700" },
-  storyModalBackdrop: {
+  centerModalBackdrop: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
@@ -1084,15 +1308,6 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     overflow: "hidden",
     paddingTop: 12,
-  },
-  storyCard: {
-    backgroundColor: C.white,
-    borderRadius: 25,
-    overflow: "hidden",
-    shadowColor: C.brown,
-    shadowOpacity: 0.08,
-    shadowRadius: 24,
-    elevation: 2,
   },
   logoPanel: {
     backgroundColor: C.sand,
@@ -1165,6 +1380,7 @@ const styles = StyleSheet.create({
   buttonText: { color: C.brown, fontWeight: "700", fontSize: 14 },
   filledButtonText: { color: C.white },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 14 },
+  horizontalCardsContent: { gap: 4, paddingVertical: 4 },
   productCard: {
     width: "48%",
     flexGrow: 1,
@@ -1174,6 +1390,11 @@ const styles = StyleSheet.create({
     backgroundColor: C.white,
     borderColor: C.sand,
     borderWidth: 1,
+  },
+  productCardHorizontal: {
+    width: 210,
+    flexGrow: 0,
+    flexBasis: "auto",
   },
   productImage: { width: "100%", height: 150, backgroundColor: C.sand },
   productInfo: { padding: 14, gap: 6, flex: 1 },
@@ -1207,8 +1428,6 @@ const styles = StyleSheet.create({
   activeChip: { backgroundColor: C.gold, borderColor: C.gold },
   filterText: { color: C.brown, fontWeight: "700", fontSize: 12 },
   activeChipText: { color: C.white },
-  veganFilter: { alignSelf: "flex-start", marginBottom: 3 },
-  sectionNarrow2: { maxWidth: 850 },
   cardBlock: { backgroundColor: C.white, borderRadius: 25, padding: 22, gap: 12, marginTop: 6 },
   emptyCart: { alignItems: "center", paddingVertical: 44 },
   cartItem: {
@@ -1231,7 +1450,7 @@ const styles = StyleSheet.create({
     borderTopColor: C.gold,
     paddingTop: 14,
   },
-  blockHeading: { color: C.brown, fontSize: 25, fontWeight: "700" },
+  blockHeading: { color: C.brown, fontSize: 22, fontWeight: "700" },
   fieldLabel: {
     color: C.gold,
     fontSize: 12,
@@ -1251,7 +1470,46 @@ const styles = StyleSheet.create({
   },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
   optionButton: { marginTop: 0, paddingVertical: 9, paddingHorizontal: 11 },
-  accountGrid: { flexDirection: "row", flexWrap: "wrap" },
+  activeChoice: { backgroundColor: C.gold, borderColor: C.gold },
+  activeChoiceText: { color: C.white },
+  profileTop: { flexDirection: "row", alignItems: "center", gap: 14 },
+  profileMeta: { flex: 1, gap: 4 },
+  rolePill: {
+    alignSelf: "flex-start",
+    backgroundColor: C.cream,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  rolePillText: { color: C.brown, fontSize: 11, fontWeight: "700" },
+  orderHistoryItem: {
+    backgroundColor: C.cream,
+    borderRadius: 16,
+    padding: 12,
+    gap: 6,
+  },
+  orderHistoryTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  ratePrompt: {
+    marginTop: 6,
+    backgroundColor: C.white,
+    borderRadius: 12,
+    padding: 10,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: C.gold,
+  },
+  ratePromptTitle: { color: C.brown, fontWeight: "700", fontSize: 13 },
+  starsRow: { flexDirection: "row", gap: 6 },
+  starButton: {
+    flex: 1,
+    backgroundColor: C.cream,
+    borderRadius: 10,
+    paddingVertical: 8,
+    alignItems: "center",
+  },
+  starButtonText: { color: C.brown, fontWeight: "700", fontSize: 12 },
+  savedFeedback: { marginTop: 4, gap: 2 },
+  savedStars: { color: C.gold, fontSize: 14, fontWeight: "700" },
   authCenterWrap: {
     flex: 1,
     width: "100%",
@@ -1275,13 +1533,44 @@ const styles = StyleSheet.create({
     shadowRadius: 24,
     elevation: 8,
   },
+  flyingFeedbackCard: {
+    width: "100%",
+    maxWidth: 420,
+    backgroundColor: C.white,
+    borderRadius: 28,
+    padding: 22,
+    gap: 12,
+    shadowColor: C.brown,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.18,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  starsRowCenter: { flexDirection: "row", justifyContent: "center", gap: 8 },
+  starSelectPill: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: C.cream,
+  },
+  starSelectPillActive: { backgroundColor: C.gold },
+  starSelectText: { color: C.brown, fontWeight: "700", fontSize: 13 },
+  starSelectTextActive: { color: C.white },
+  feedbackInput: {
+    backgroundColor: C.cream,
+    borderRadius: 14,
+    padding: 12,
+    minHeight: 86,
+    color: C.brown,
+    textAlignVertical: "top",
+  },
   authHeaderCenter: {
     alignItems: "center",
     marginBottom: 6,
   },
   authTitle: {
-    fontSize: 30,
-    lineHeight: 35,
+    fontSize: 28,
+    lineHeight: 33,
     color: C.brown,
     fontWeight: "700",
     textAlign: "center",
@@ -1292,7 +1581,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: "center",
     opacity: 0.8,
-    marginTop: 6,
+    marginTop: 4,
   },
   authSubmitButton: {
     alignSelf: "stretch",
@@ -1301,6 +1590,34 @@ const styles = StyleSheet.create({
   },
   authSwitchWrap: {
     alignSelf: "center",
+  },
+  quickTestBox: {
+    marginTop: 10,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: C.sand,
+    gap: 8,
+  },
+  quickTestLabel: {
+    color: C.brown,
+    fontSize: 11,
+    fontWeight: "700",
+    textAlign: "center",
+    opacity: 0.7,
+    textTransform: "uppercase",
+  },
+  quickTestRow: { flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: 6 },
+  quickTestChip: {
+    backgroundColor: C.cream,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  quickTestChipText: {
+    color: C.brown,
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "capitalize",
   },
   avatar: {
     width: 62,
@@ -1311,39 +1628,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   avatarText: { color: C.white, fontSize: 28, fontWeight: "700" },
-  linkText: { color: C.gold, fontWeight: "700", textDecorationLine: "underline", marginTop: 10 },
-  metricRow: { flexDirection: "row", gap: 9 },
-  metric: { flex: 1, backgroundColor: C.brown, borderRadius: 20, padding: 14 },
-  metricLabel: { color: C.sand, fontSize: 10, textTransform: "uppercase", letterSpacing: 1 },
-  metricValue: { color: C.white, fontSize: 25, fontWeight: "700", marginTop: 8 },
-  adminProduct: {
+  userNameOnlyCard: {
+    backgroundColor: C.white,
+    borderRadius: 22,
+    padding: 16,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    padding: 9,
+    gap: 12,
     borderWidth: 1,
     borderColor: C.sand,
-    borderRadius: 17,
-    marginTop: 8,
   },
-  adminImage: { width: 48, height: 48, borderRadius: 12 },
-  adminMeta: { flex: 1, gap: 4 },
-  priceInput: {
-    width: 80,
-    borderWidth: 1,
-    borderColor: C.gold,
-    borderRadius: 8,
-    padding: 5,
-    color: C.brown,
-  },
-  availability: {
+  avatarSmall: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: C.gold,
-    borderRadius: 18,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  unavailable: { backgroundColor: C.sand },
-  availabilityText: { color: C.white, fontSize: 10, fontWeight: "700" },
+  avatarSmallText: { color: C.white, fontSize: 18, fontWeight: "700" },
+  userNameOnlyText: { flex: 1, color: C.brown, fontSize: 18, fontWeight: "700" },
+  roleOptionLabel: {
+    color: C.brown,
+    fontSize: 15,
+    fontWeight: "700",
+    textTransform: "capitalize",
+  },
+  linkText: { color: C.gold, fontWeight: "700", textDecorationLine: "underline", marginTop: 10 },
   progress: { color: C.gold, textTransform: "uppercase", letterSpacing: 2, fontWeight: "700" },
   quizOptions: { gap: 10 },
   quizOption: {

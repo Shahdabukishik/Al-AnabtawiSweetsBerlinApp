@@ -1,33 +1,57 @@
 import { Feather } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-export type NavTab = "home" | "menu" | "cart" | "account";
+export type NavTab =
+  | "home"
+  | "menu"
+  | "cart"
+  | "account"
+  | "admin"
+  | "employee"
+  | "accountant"
+  | "driver";
 
 type BottomNavBarProps = {
   activeTab: string;
   bottomInset: number;
   cartCount: number;
+  extraTab?: "admin" | "employee" | "accountant" | "driver" | null;
   labels: Record<NavTab, string>;
   onSelect: (tab: NavTab) => void;
 };
 
-const NAV_ITEMS: { key: NavTab; icon: keyof typeof Feather.glyphMap }[] = [
+const BASE_ITEMS: { key: NavTab; icon: keyof typeof Feather.glyphMap }[] = [
   { key: "home", icon: "home" },
   { key: "menu", icon: "grid" },
   { key: "cart", icon: "shopping-bag" },
   { key: "account", icon: "user" },
 ];
 
+const EXTRA_ICONS: Record<
+  "admin" | "employee" | "accountant" | "driver",
+  keyof typeof Feather.glyphMap
+> = {
+  admin: "shield",
+  employee: "clipboard",
+  accountant: "bar-chart-2",
+  driver: "truck",
+};
+
 export function BottomNavBar({
   activeTab,
   bottomInset,
   cartCount,
+  extraTab,
   labels,
   onSelect,
 }: BottomNavBarProps) {
+  const items = extraTab
+    ? [...BASE_ITEMS, { key: extraTab as NavTab, icon: EXTRA_ICONS[extraTab] }]
+    : BASE_ITEMS;
+
   return (
     <View style={[styles.container, { bottom: Math.max(bottomInset, 8) }]}>
-      {NAV_ITEMS.map(({ key, icon }) => {
+      {items.map(({ key, icon }) => {
         const isActive = activeTab === key;
         return (
           <Pressable
@@ -113,4 +137,3 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
   },
 });
-
