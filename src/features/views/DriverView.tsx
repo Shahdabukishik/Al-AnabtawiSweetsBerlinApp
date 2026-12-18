@@ -1,6 +1,17 @@
 import { Feather } from "@expo/vector-icons";
 import { useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { DeliveryStage, Lang, Order } from "@/features/store/types";
 import { useAppStore } from "@/features/store/use-app-store";
 
@@ -283,56 +294,65 @@ export function DriverView({ lang }: { lang: Lang }) {
           if (!isSubmittingFail) setFailOrder(null);
         }}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
           <View style={styles.flyingModalCard}>
-            <View style={styles.modalTopRow}>
-              <Text style={styles.modalTitle}>
-                {lang === "en" ? "Delivery Failed Reason" : "Grund für Fehlschlag"}
-              </Text>
-              <Pressable
-                onPress={() => {
-                  if (!isSubmittingFail) setFailOrder(null);
-                }}
-                style={styles.closeBtn}
-              >
-                <Feather name="x" size={18} color="#3B2314" />
-              </Pressable>
-            </View>
-            <View style={styles.reasonList}>
-              {FAILURE_REASONS.map((r) => {
-                const active = failReason === r;
-                return (
-                  <Pressable
-                    key={r}
-                    onPress={() => setFailReason(r)}
-                    style={[styles.reasonRow, active && styles.reasonRowActive]}
-                  >
-                    <Text style={[styles.reasonText, active && styles.reasonTextActive]}>{r}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <TextInput
-              placeholder={lang === "en" ? "Optional extra note..." : "Optionale Notiz..."}
-              value={customFailNote}
-              onChangeText={setCustomFailNote}
-              style={styles.noteInput}
-            />
-            <Pressable
-              onPress={handleSubmitFailure}
-              disabled={isSubmittingFail}
-              style={styles.failSubmitBtn}
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.modalScrollContent}
             >
-              {isSubmittingFail ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Text style={styles.primaryButtonText}>
-                  {lang === "en" ? "Submit Failure" : "Absenden"}
+              <View style={styles.modalTopRow}>
+                <Text style={styles.modalTitle}>
+                  {lang === "en" ? "Delivery Failed Reason" : "Grund für Fehlschlag"}
                 </Text>
-              )}
-            </Pressable>
+                <Pressable
+                  onPress={() => {
+                    if (!isSubmittingFail) setFailOrder(null);
+                  }}
+                  style={styles.closeBtn}
+                >
+                  <Feather name="x" size={18} color="#3B2314" />
+                </Pressable>
+              </View>
+              <View style={styles.reasonList}>
+                {FAILURE_REASONS.map((r) => {
+                  const active = failReason === r;
+                  return (
+                    <Pressable
+                      key={r}
+                      onPress={() => setFailReason(r)}
+                      style={[styles.reasonRow, active && styles.reasonRowActive]}
+                    >
+                      <Text style={[styles.reasonText, active && styles.reasonTextActive]}>{r}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <TextInput
+                placeholder={lang === "en" ? "Optional extra note..." : "Optionale Notiz..."}
+                value={customFailNote}
+                onChangeText={setCustomFailNote}
+                style={styles.noteInput}
+              />
+              <Pressable
+                onPress={handleSubmitFailure}
+                disabled={isSubmittingFail}
+                style={styles.failSubmitBtn}
+              >
+                {isSubmittingFail ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryButtonText}>
+                    {lang === "en" ? "Submit Failure" : "Absenden"}
+                  </Text>
+                )}
+              </Pressable>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -470,16 +490,17 @@ const styles = StyleSheet.create({
   flyingModalCard: {
     width: "100%",
     maxWidth: 420,
+    maxHeight: "85%",
     backgroundColor: "#FFFFFF",
     borderRadius: 28,
     padding: 22,
-    gap: 12,
     shadowColor: "#3B2314",
     shadowOffset: { width: 0, height: 12 },
     shadowOpacity: 0.18,
     shadowRadius: 24,
     elevation: 10,
   },
+  modalScrollContent: { gap: 12 },
   modalTopRow: {
     flexDirection: "row",
     justifyContent: "space-between",
