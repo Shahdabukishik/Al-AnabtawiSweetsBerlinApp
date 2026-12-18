@@ -284,6 +284,10 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
 ];
 
+const NOW = Date.now();
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+
 export const INITIAL_ORDERS: Order[] = [
   {
     id: "ANB-2026-1041",
@@ -312,8 +316,9 @@ export const INITIAL_ORDERS: Order[] = [
       },
     ],
     total: 28,
-    status: "not_processed",
+    status: "placed",
     createdAt: "Today, 17:15",
+    createdAtMs: NOW - 2 * HOUR,
   },
   {
     id: "ANB-2026-1040",
@@ -333,8 +338,9 @@ export const INITIAL_ORDERS: Order[] = [
       },
     ],
     total: 28,
-    status: "not_processed",
+    status: "placed",
     createdAt: "Today, 16:50",
+    createdAtMs: NOW - 4 * HOUR,
   },
   {
     id: "ANB-2026-1038",
@@ -354,9 +360,33 @@ export const INITIAL_ORDERS: Order[] = [
       },
     ],
     total: 28,
-    status: "assigned_to_driver",
+    status: "preparing",
+    deliveryStage: "assigned",
     assignedDriverId: "drv-1",
     createdAt: "Today, 15:20",
+    createdAtMs: NOW - 6 * HOUR,
+  },
+  {
+    id: "ANB-2026-1036",
+    customerName: "Hanna Schulz",
+    phone: "+49 175 2201 9912",
+    district: "Neukölln / Sonnenallee",
+    villageDescription: "Karl-Marx-Str. 102, backyard",
+    paymentMethod: "cash",
+    items: [
+      {
+        productId: "baklava",
+        name: "Pistachio Baklava Squares",
+        weight: WEIGHTS[2],
+        syrup: "standard",
+        quantity: 1,
+        price: 15,
+      },
+    ],
+    total: 15,
+    status: "cancelled",
+    createdAt: "Yesterday",
+    createdAtMs: NOW - 1 * DAY,
   },
   {
     id: "ANB-2026-1035",
@@ -378,8 +408,10 @@ export const INITIAL_ORDERS: Order[] = [
     ],
     total: 15,
     status: "delivered",
+    deliveryStage: "delivered",
     assignedDriverId: "drv-1",
     createdAt: "Yesterday",
+    createdAtMs: NOW - 1.2 * DAY,
   },
   {
     id: "ANB-2026-1032",
@@ -400,10 +432,12 @@ export const INITIAL_ORDERS: Order[] = [
     ],
     total: 15,
     status: "delivered",
+    deliveryStage: "delivered",
     assignedDriverId: "drv-3",
     rating: 5,
     feedbackText: "Warm, crispy, and arrived right on time! Best baklava in Berlin.",
     createdAt: "2 days ago",
+    createdAtMs: NOW - 2 * DAY,
   },
   {
     id: "ANB-2026-1029",
@@ -424,10 +458,12 @@ export const INITIAL_ORDERS: Order[] = [
     ],
     total: 15,
     status: "delivered",
+    deliveryStage: "delivered",
     assignedDriverId: "drv-2",
     rating: 4,
     feedbackText: "Delicious maamoul, would love a slightly larger side syrup option.",
-    createdAt: "3 days ago",
+    createdAt: "5 days ago",
+    createdAtMs: NOW - 5 * DAY,
   },
   {
     id: "ANB-2026-1025",
@@ -448,9 +484,11 @@ export const INITIAL_ORDERS: Order[] = [
     ],
     total: 6.5,
     status: "delivered",
+    deliveryStage: "delivered",
     assignedDriverId: "drv-3",
     rating: 2,
     feedbackText: "Delivery took 20 minutes longer than expected due to traffic.",
-    createdAt: "4 days ago",
+    createdAt: "14 days ago",
+    createdAtMs: NOW - 14 * DAY,
   },
 ];

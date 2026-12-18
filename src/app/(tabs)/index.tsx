@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomNavBar } from "@/components/layout/BottomNavBar";
+import { ActionButton } from "@/components/ui/ActionButton";
 import { DISTRICTS, FAKE_AUTH_USERS, WEIGHTS } from "@/features/store/seed-data";
 import {
   CartItem,
@@ -27,6 +28,7 @@ import {
 import { useAppStore } from "@/features/store/use-app-store";
 import { AccountantView } from "@/features/views/AccountantView";
 import { AdminView } from "@/features/views/AdminView";
+import { CustomPlateView, PlateEntry } from "@/features/views/CustomPlateView";
 import { DriverView } from "@/features/views/DriverView";
 import { EmployeeView } from "@/features/views/EmployeeView";
 
@@ -37,6 +39,7 @@ const translations = {
   en: {
     home: "Home",
     menu: "Menu",
+    plate: "Plate",
     cart: "Cart",
     account: "Account",
     admin: "Admin",
@@ -79,6 +82,7 @@ const translations = {
     payment: "Payment method",
     cash: "Cash",
     card: "Card on delivery",
+    orderBtn: "Order",
     confirm: "Confirm order",
     success: "Order confirmed",
     continue: "Continue shopping",
@@ -100,6 +104,7 @@ const translations = {
   de: {
     home: "Start",
     menu: "Menü",
+    plate: "Teller",
     cart: "Warenkorb",
     account: "Konto",
     admin: "Admin",
@@ -142,6 +147,7 @@ const translations = {
     payment: "Zahlungsart",
     cash: "Barzahlung",
     card: "Kartenzahlung bei Lieferung",
+    orderBtn: "Bestellen",
     confirm: "Bestellung bestätigen",
     success: "Bestellung bestätigt",
     continue: "Weiter einkaufen",
@@ -188,6 +194,12 @@ const quizAnswers = [
   ["Lightly Sweetened", "Control My Own Syrup (Side Jug)", "Classic Rich Sweetness"],
   ["Halal / No Restrictions", "100% Vegan (Plant-Based)"],
 ];
+const RESHIP_REASONS = [
+  "Damaged item",
+  "Wrong item delivered",
+  "Missing item",
+  "Quality / temperature issue",
+];
 const money = (price: number) => `€ ${price.toFixed(2)}`;
 
 export default function Storefront() {
@@ -202,6 +214,7 @@ export default function Storefront() {
     switchRole,
     signOut,
     placeOrder,
+    requestOrderReship,
     submitOrderFeedback,
   } = useAppStore();
 
@@ -236,6 +249,12 @@ export default function Storefront() {
   const [isConfirmingOrder, setIsConfirmingOrder] = useState(false);
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
   const [accountModal, setAccountModal] = useState<"none" | "info" | "role">("none");
+  const [uncheckedCartIds, setUncheckedCartIds] = useState<string[]>([]);
+  const [orderConfirmPopupOpen, setOrderConfirmPopupOpen] = useState(false);
+  const [reshipOrder, setReshipOrder] = useState<Order | null>(null);
+  const [reshipReason, setReshipReason] = useState(RESHIP_REASONS[0]!);
+  const [reshipNote, setReshipNote] = useState("");
+  const [isSubmittingReship, setIsSubmittingReship] = useState(false);
 
   const tx = translations[lang];
   const homeProducts = useMemo(
@@ -249,6 +268,8 @@ export default function Storefront() {
       ),
     [products, filter],
   );
+  const checkedCartItems = cart.filter((item) => !uncheckedCartIds.includes(item.id));
+  const checkedTotal = checkedCartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const finderProduct =
@@ -298,10 +319,45 @@ export default function Storefront() {
         );
       return [
         ...current,
-        { product, weightIndex: weight, weight: chosenWeight, syrup, price, quantity: 1 },
+        {
+          id: `${itemKey}-${Date.now()}`,
+          product,
+          weightIndex: weight,
+          weight: chosenWeight,
+          syrup,
+          price,
+          quantity: 1,
+        },
       ];
     });
     setSelected(null);
+    navigate("cart");
+  };
+
+  const addCustomPlateToCart = (entries: PlateEntry[], plateSyrup: string) => {
+    if (entries.length === 0) return;
+    const plateTotal = entries.reduce((sum, e) => sum + e.price, 0);
+    const summary = entries.map((e) => `${e.product.name} (${e.weight})`).join(", ");
+    const firstProduct = entries[0]!.product;
+    setCart((current) => [
+      ...current,
+      {
+        id: `plate-${Date.now()}`,
+        product: {
+          ...firstProduct,
+          id: `custom-plate-${Date.now()}`,
+          name: `Custom Plate (${entries.length} items)`,
+          de: `Individueller Teller (${entries.length})`,
+        },
+        weightIndex: 0,
+        weight: `${entries.length} items`,
+        syrup: plateSyrup,
+        price: plateTotal,
+        quantity: 1,
+        isCustomPlate: true,
+        plateSummary: summary,
+      },
+    ]);
     navigate("cart");
   };
 
@@ -319,9 +375,14 @@ export default function Storefront() {
   };
 
   const button = (label: string, action: () => void, filled = false, style?: object) => (
-    <Pressable onPress={action} style={[styles.button, filled && styles.filledButton, style]}>
+    <ActionButton
+      onPress={action}
+      delayMs={250}
+      spinnerColor={filled ? C.white : C.brown}
+      style={[styles.button, filled && styles.filledButton, style]}
+    >
       <Text style={[styles.buttonText, filled && styles.filledButtonText]}>{label}</Text>
-    </Pressable>
+    </ActionButton>
   );
   const title = (text: string) => <Text style={styles.heading}>{text}</Text>;
   const eyebrow = (text: string) => <Text style={styles.eyebrow}>{text}</Text>;
@@ -342,9 +403,14 @@ export default function Storefront() {
             {lang === "en" ? "from " : "ab "}
             {money(p.pricesBySize[0] ?? 0)}
           </Text>
-          <Pressable onPress={() => openProduct(p)} style={styles.cardAddButton}>
+          <ActionButton
+            onPress={() => openProduct(p)}
+            delayMs={220}
+            spinnerColor={C.white}
+            style={styles.cardAddButton}
+          >
             <Feather name="plus" size={18} color={C.white} />
-          </Pressable>
+          </ActionButton>
         </View>
       </View>
     </View>
@@ -465,52 +531,71 @@ export default function Storefront() {
         </View>
       ) : (
         <>
-          {cart.map((item) => (
-            <View key={`${item.product.id}-${item.weight}-${item.syrup}`} style={styles.cartItem}>
-              <Image source={imageSource(item.product.image)} style={styles.cartImage} />
-              <View style={styles.cartInfo}>
-                <Text style={styles.productName}>
-                  {lang === "en" ? item.product.name : item.product.de}
-                </Text>
-                <Text style={styles.bodySmall}>
-                  {item.weight} · {item.syrup}
-                </Text>
-                <Text style={styles.price}>{money(item.price * item.quantity)}</Text>
-                <View style={styles.qtyRow}>
-                  {button(
-                    "−",
-                    () =>
-                      setCart((c) =>
-                        c.map((x) =>
-                          x === item ? { ...x, quantity: Math.max(1, x.quantity - 1) } : x,
+          {cart.map((item) => {
+            const isChecked = !uncheckedCartIds.includes(item.id);
+            return (
+              <View key={item.id} style={styles.cartItem}>
+                <Pressable
+                  onPress={() =>
+                    setUncheckedCartIds((prev) =>
+                      isChecked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
+                    )
+                  }
+                  style={styles.cartCheckBtn}
+                >
+                  <Feather
+                    name={isChecked ? "check-square" : "square"}
+                    size={22}
+                    color={isChecked ? C.gold : C.brown}
+                  />
+                </Pressable>
+                <Image source={imageSource(item.product.image)} style={styles.cartImage} />
+                <View style={styles.cartInfo}>
+                  <Text style={styles.productName}>
+                    {lang === "en" ? item.product.name : item.product.de}
+                  </Text>
+                  <Text style={styles.bodySmall}>
+                    {item.plateSummary ? item.plateSummary : `${item.weight} · ${item.syrup}`}
+                  </Text>
+                  <Text style={styles.price}>{money(item.price * item.quantity)}</Text>
+                  <View style={styles.qtyRow}>
+                    {button(
+                      "−",
+                      () =>
+                        setCart((c) =>
+                          c.map((x) =>
+                            x === item ? { ...x, quantity: Math.max(1, x.quantity - 1) } : x,
+                          ),
                         ),
-                      ),
-                    false,
-                    styles.qtyButton,
-                  )}
-                  <Text>{item.quantity}</Text>
-                  {button(
-                    "+",
-                    () =>
-                      setCart((c) =>
-                        c.map((x) => (x === item ? { ...x, quantity: x.quantity + 1 } : x)),
-                      ),
-                    false,
-                    styles.qtyButton,
-                  )}
-                  {button(
-                    lang === "en" ? "Remove" : "Entfernen",
-                    () => setCart((c) => c.filter((x) => x !== item)),
-                    false,
-                    styles.removeButton,
-                  )}
+                      false,
+                      styles.qtyButton,
+                    )}
+                    <Text>{item.quantity}</Text>
+                    {button(
+                      "+",
+                      () =>
+                        setCart((c) =>
+                          c.map((x) => (x === item ? { ...x, quantity: x.quantity + 1 } : x)),
+                        ),
+                      false,
+                      styles.qtyButton,
+                    )}
+                    {button(
+                      lang === "en" ? "Remove" : "Entfernen",
+                      () => setCart((c) => c.filter((x) => x !== item)),
+                      false,
+                      styles.removeButton,
+                    )}
+                  </View>
                 </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
           <View style={styles.subtotal}>
-            <Text style={styles.productName}>{tx.subtotal}</Text>
-            <Text style={styles.heading}>{money(total)}</Text>
+            <Text style={styles.productName}>
+              {tx.subtotal} ({checkedCartItems.length}/{cart.length})
+            </Text>
+            <Text style={styles.heading}>{money(checkedTotal)}</Text>
           </View>
           <View style={styles.cardBlock}>
             <Text style={styles.blockHeading}>{tx.checkout}</Text>
@@ -586,43 +671,23 @@ export default function Storefront() {
                 </Text>
               </Pressable>
             </View>
-            <Pressable
-              disabled={isConfirmingOrder}
+            <ActionButton
+              disabled={checkedCartItems.length === 0}
+              delayMs={250}
+              spinnerColor={C.white}
               onPress={() => {
-                if (isConfirmingOrder) return;
-                setIsConfirmingOrder(true);
-                const snapshotItems = cart.map((c) => ({
-                  productId: c.product.id,
-                  name: c.product.name,
-                  weight: c.weight,
-                  syrup: c.syrup,
-                  quantity: c.quantity,
-                  price: c.price,
-                }));
-                const snapshotTotal = total;
-                setTimeout(() => {
-                  const newId = placeOrder({
-                    customerName,
-                    phone,
-                    district,
-                    villageDescription,
-                    paymentMethod,
-                    items: snapshotItems,
-                    total: snapshotTotal,
-                  });
-                  setConfirmed(newId);
-                  setCart([]);
-                  setIsConfirmingOrder(false);
-                }, 1000);
+                if (checkedCartItems.length > 0) setOrderConfirmPopupOpen(true);
               }}
-              style={[styles.button, styles.filledButton]}
+              style={[
+                styles.button,
+                styles.filledButton,
+                checkedCartItems.length === 0 && styles.disabledBtn,
+              ]}
             >
-              {isConfirmingOrder ? (
-                <ActivityIndicator size="small" color={C.white} />
-              ) : (
-                <Text style={[styles.buttonText, styles.filledButtonText]}>{tx.confirm}</Text>
-              )}
-            </Pressable>
+              <Text style={[styles.buttonText, styles.filledButtonText]}>
+                {tx.orderBtn} · {money(checkedTotal)}
+              </Text>
+            </ActionButton>
           </View>
         </>
       )}
@@ -666,19 +731,8 @@ export default function Storefront() {
                     <Text style={styles.price}>{money(order.total)}</Text>
                   </View>
                   <Text style={styles.bodySmall}>
-                    {order.district} ·{" "}
-                    {order.status === "assigned_to_driver"
-                      ? lang === "en"
-                        ? "Assigned to Driver"
-                        : "Fahrer zugewiesen"
-                      : order.status === "delivered"
-                        ? lang === "en"
-                          ? "Delivered"
-                          : "Geliefert"
-                        : lang === "en"
-                          ? "Not Processed"
-                          : "Unbearbeitet"}{" "}
-                    · {order.createdAt}
+                    {order.district} · {order.status.replace(/_/g, " ").toUpperCase()} ·{" "}
+                    {order.createdAt}
                   </Text>
                   {order.status === "delivered" && !order.rating && (
                     <View style={styles.ratePrompt}>
@@ -708,6 +762,35 @@ export default function Storefront() {
                       ) : null}
                     </View>
                   )}
+                  {order.status === "delivered" &&
+                    (order.reshipRequested ? (
+                      <View style={styles.reshipBadge}>
+                        <Feather name="refresh-cw" size={13} color={C.brown} />
+                        <Text style={styles.reshipBadgeText}>
+                          {lang === "en"
+                            ? `Reshipment Requested: ${order.reshipReason}`
+                            : `Nachlieferung angefordert: ${order.reshipReason}`}
+                        </Text>
+                      </View>
+                    ) : (
+                      <ActionButton
+                        onPress={() => {
+                          setReshipOrder(order);
+                          setReshipReason(RESHIP_REASONS[0]!);
+                          setReshipNote("");
+                        }}
+                        delayMs={220}
+                        spinnerColor={C.brown}
+                        style={styles.reshipBtn}
+                      >
+                        <Feather name="refresh-cw" size={13} color={C.brown} />
+                        <Text style={styles.reshipBtnText}>
+                          {lang === "en"
+                            ? "Issue with order? Request Reshipment"
+                            : "Problem? Nachlieferung anfordern"}
+                        </Text>
+                      </ActionButton>
+                    ))}
                 </View>
               ))
             )}
@@ -859,6 +942,7 @@ export default function Storefront() {
       >
         {tab === "home" && homeScreen()}
         {tab === "menu" && menuScreen()}
+        {tab === "plate" && <CustomPlateView lang={lang} onAddPlateToCart={addCustomPlateToCart} />}
         {tab === "cart" && cartScreen()}
         {tab === "account" && accountScreen()}
         {tab === "admin" && <AdminView lang={lang} />}
@@ -893,6 +977,7 @@ export default function Storefront() {
         labels={{
           home: tx.home,
           menu: tx.menu,
+          plate: tx.plate,
           cart: tx.cart,
           account: tx.account,
           admin: tx.admin,
@@ -902,6 +987,81 @@ export default function Storefront() {
         }}
         onSelect={navigate}
       />
+
+      {/* Order Confirmation Popup Modal */}
+      <Modal
+        visible={orderConfirmPopupOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isConfirmingOrder) setOrderConfirmPopupOpen(false);
+        }}
+      >
+        <View style={styles.centerModalBackdrop}>
+          <View style={styles.flyingAuthCard}>
+            <Text style={styles.authTitle}>
+              {lang === "en" ? "Confirm Your Order" : "Bestellung bestätigen"}
+            </Text>
+            <Text style={styles.authIntro}>
+              {district} · {paymentMethod.toUpperCase()} · {money(checkedTotal)}
+            </Text>
+            <View style={styles.confirmSummaryBox}>
+              {checkedCartItems.map((c) => (
+                <Text key={c.id} style={styles.bodySmall}>
+                  • {c.quantity}× {lang === "en" ? c.product.name : c.product.de} ({c.weight}) —{" "}
+                  {money(c.price * c.quantity)}
+                </Text>
+              ))}
+            </View>
+            <Pressable
+              disabled={isConfirmingOrder}
+              onPress={() => {
+                if (isConfirmingOrder) return;
+                setIsConfirmingOrder(true);
+                const snapshotItems = checkedCartItems.map((c) => ({
+                  productId: c.product.id,
+                  name: c.product.name,
+                  weight: c.weight,
+                  syrup: c.syrup,
+                  quantity: c.quantity,
+                  price: c.price,
+                }));
+                const snapshotTotal = checkedTotal;
+                const remaining = cart.filter((c) => uncheckedCartIds.includes(c.id));
+                setTimeout(() => {
+                  const newId = placeOrder({
+                    customerName,
+                    phone,
+                    district,
+                    villageDescription,
+                    paymentMethod,
+                    items: snapshotItems,
+                    total: snapshotTotal,
+                  });
+                  setConfirmed(newId);
+                  setCart(remaining);
+                  setIsConfirmingOrder(false);
+                  setOrderConfirmPopupOpen(false);
+                }, 1000);
+              }}
+              style={[styles.button, styles.filledButton, styles.authSubmitButton]}
+            >
+              {isConfirmingOrder ? (
+                <ActivityIndicator size="small" color={C.white} />
+              ) : (
+                <Text style={[styles.buttonText, styles.filledButtonText]}>{tx.confirm}</Text>
+              )}
+            </Pressable>
+            {!isConfirmingOrder &&
+              button(
+                lang === "en" ? "Cancel" : "Abbrechen",
+                () => setOrderConfirmPopupOpen(false),
+                false,
+                styles.authSubmitButton,
+              )}
+          </View>
+        </View>
+      </Modal>
 
       {/* Flying User Info & Role Selection Modals */}
       <Modal
@@ -1028,6 +1188,87 @@ export default function Storefront() {
               {eyebrow(tx.story)}
               <Text style={styles.storyText}>{tx.storyText}</Text>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Order Reshipment Popup Modal */}
+      <Modal
+        visible={reshipOrder !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isSubmittingReship) setReshipOrder(null);
+        }}
+      >
+        <View style={styles.centerModalBackdrop}>
+          <View style={styles.flyingFeedbackCard}>
+            <Pressable
+              onPress={() => {
+                if (!isSubmittingReship) setReshipOrder(null);
+              }}
+              style={styles.close}
+            >
+              <Feather name="x" size={20} color={C.brown} />
+            </Pressable>
+            <Text style={styles.authTitle}>
+              {lang === "en" ? "Request Reshipment" : "Nachlieferung anfordern"}
+            </Text>
+            <Text style={styles.authIntro}>
+              {reshipOrder ? `#${reshipOrder.id}` : ""} ·{" "}
+              {lang === "en"
+                ? "Select the issue with your delivered order"
+                : "Wähle das Problem mit deiner Lieferung"}
+            </Text>
+            <View style={styles.reshipReasonList}>
+              {RESHIP_REASONS.map((r) => {
+                const active = reshipReason === r;
+                return (
+                  <Pressable
+                    key={r}
+                    onPress={() => setReshipReason(r)}
+                    style={[styles.reshipReasonRow, active && styles.reshipReasonRowActive]}
+                  >
+                    <Text
+                      style={[styles.reshipReasonText, active && styles.reshipReasonTextActive]}
+                    >
+                      {r}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <TextInput
+              placeholder={lang === "en" ? "Extra details (optional)..." : "Weitere Details..."}
+              value={reshipNote}
+              onChangeText={setReshipNote}
+              style={styles.input}
+            />
+            <Pressable
+              disabled={isSubmittingReship}
+              onPress={() => {
+                if (!reshipOrder || isSubmittingReship) return;
+                setIsSubmittingReship(true);
+                const id = reshipOrder.id;
+                const finalReason = reshipNote.trim()
+                  ? `${reshipReason} (${reshipNote.trim()})`
+                  : reshipReason;
+                setTimeout(() => {
+                  requestOrderReship(id, finalReason);
+                  setIsSubmittingReship(false);
+                  setReshipOrder(null);
+                }, 1000);
+              }}
+              style={[styles.button, styles.filledButton, styles.authSubmitButton]}
+            >
+              {isSubmittingReship ? (
+                <ActivityIndicator size="small" color={C.white} />
+              ) : (
+                <Text style={[styles.buttonText, styles.filledButtonText]}>
+                  {lang === "en" ? "Submit Reshipment" : "Nachlieferung absenden"}
+                </Text>
+              )}
+            </Pressable>
           </View>
         </View>
       </Modal>
@@ -1435,7 +1676,16 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: 23,
     flexDirection: "row",
-    gap: 14,
+    alignItems: "center",
+    gap: 10,
+  },
+  cartCheckBtn: { padding: 4 },
+  disabledBtn: { opacity: 0.5 },
+  confirmSummaryBox: {
+    backgroundColor: C.cream,
+    borderRadius: 14,
+    padding: 12,
+    gap: 4,
   },
   cartImage: { width: 92, height: 92, borderRadius: 18 },
   cartInfo: { flex: 1, gap: 5 },
@@ -1510,6 +1760,35 @@ const styles = StyleSheet.create({
   starButtonText: { color: C.brown, fontWeight: "700", fontSize: 12 },
   savedFeedback: { marginTop: 4, gap: 2 },
   savedStars: { color: C.gold, fontSize: 14, fontWeight: "700" },
+  reshipBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.gold,
+    borderRadius: 14,
+    paddingVertical: 8,
+    marginTop: 4,
+  },
+  reshipBtnText: { color: C.brown, fontSize: 12, fontWeight: "700" },
+  reshipBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: C.sand,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginTop: 4,
+  },
+  reshipBadgeText: { flex: 1, color: C.brown, fontSize: 11, fontWeight: "700" },
+  reshipReasonList: { gap: 6 },
+  reshipReasonRow: { backgroundColor: C.cream, borderRadius: 12, padding: 11 },
+  reshipReasonRowActive: { backgroundColor: C.brown },
+  reshipReasonText: { color: C.brown, fontSize: 13, fontWeight: "700" },
+  reshipReasonTextActive: { color: C.white },
   authCenterWrap: {
     flex: 1,
     width: "100%",

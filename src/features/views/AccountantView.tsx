@@ -1,14 +1,26 @@
 import { Feather } from "@expo/vector-icons";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Lang } from "@/features/store/types";
 import { useAppStore } from "@/features/store/use-app-store";
 
+type TimeFilter = "today" | "week" | "month" | "custom";
+type PayFilter = "all" | "cash" | "card";
+type SortBy = "date" | "amount";
+
+const DAY_MS = 86_400_000;
 const money = (price: number) => `€ ${price.toFixed(2)}`;
 
 export function AccountantView({ lang }: { lang: Lang }) {
   const { roleAccess, orders } = useAppStore();
   const [section, setSection] = useState<"revenue" | "ledger">("revenue");
+  const [timeFilter, setTimeFilter] = useState<TimeFilter>("month");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [payFilter, setPayFilter] = useState<PayFilter>("all");
+  const [sortBy, setSortBy] = useState<SortBy>("date");
+  const [now] = useState(() => Date.now());
 
   if (!roleAccess.accountant.enabled) {
     return (
@@ -28,13 +40,48 @@ export function AccountantView({ lang }: { lang: Lang }) {
     );
   }
 
-  const totalRevenue = orders.reduce((sum, o) => sum + o.total, 0);
-  const cashTotal = orders
-    .filter((o) => o.paymentMethod === "cash")
+  const inTimeRange = (ms: number) => {
+    if (timeFilter === "today") return now - ms <= DAY_MS;
+    if (timeFilter === "week") return now - ms <= 7 * DAY_MS;
+    if (timeFilter === "month") return now - ms <= 30 * DAY_MS;
+    const fromMs = customFrom.trim() ? Date.parse(customFrom.trim()) : 0;
+    const toMs = customTo.trim() ? Date.parse(customTo.trim()) + DAY_MS : Number.MAX_SAFE_INTEGER;
+    if (Number.isNaN(fromMs) || Number.isNaN(toMs)) return true;
+    return ms >= fromMs && ms <= toMs;
+  };
+
+  const timeFilteredOrders = orders.filter((o) => inTimeRange(o.createdAtMs));
+  const totalOrderValue = timeFilteredOrders.reduce((sum, o) => sum + o.total, 0);
+  const completedSales = timeFilteredOrders
+    .filter((o) => o.status === "delivered")
     .reduce((sum, o) => sum + o.total, 0);
-  const cardTotal = orders
-    .filter((o) => o.paymentMethod === "card")
+  const cancelledOrdersValue = timeFilteredOrders
+    .filter((o) => o.status === "cancelled" || o.status === "failed_delivery")
     .reduce((sum, o) => sum + o.total, 0);
+  const pendingPayments = timeFilteredOrders
+    .filter(
+      (o) =>
+        o.status !== "delivered" && o.status !== "cancelled" && o.status !== "failed_delivery",
+    )
+    .reduce((sum, o) => sum + o.total, 0);
+
+  const q = searchQuery.trim().toLowerCase();
+  const ledgerOrders = timeFilteredOrders
+    .filter((o) => {
+      const matchSearch =
+        !q || o.id.toLowerCase().includes(q) || o.customerName.toLowerCase().includes(q);
+      const matchPay = payFilter === "all" || o.paymentMethod === payFilter;
+      return matchSearch && matchPay;
+    })
+    .sort((a, b) =>
+      sortBy === "amount" ? b.total - a.total : b.createdAtMs - a.createdAtMs,
+    );
+
+  const renderPill = (label: string, active: boolean, onPress: () => void) => (
+    <Pressable onPress={onPress} style={[styles.pill, active && styles.pillActive]}>
+      <Text style={[styles.pillText, active && styles.pillTextActive]}>{label}</Text>
+    </Pressable>
+  );
 
   return (
     <View style={styles.sectionNarrow}>
@@ -69,27 +116,58 @@ export function AccountantView({ lang }: { lang: Lang }) {
             color={section === "ledger" ? "#FFFFFF" : "#3B2314"}
           />
           <Text style={[styles.tabButtonText, section === "ledger" && styles.tabButtonTextActive]}>
-            {lang === "en" ? `Order Ledger (${orders.length})` : `Buchungen (${orders.length})`}
+            {lang === "en"
+              ? `Order Ledger (${ledgerOrders.length})`
+              : `Buchungen (${ledgerOrders.length})`}
           </Text>
         </Pressable>
       </View>
 
-      {section === "revenue" && (
-        roleAccess.accountant.canViewRevenue ? (
-          <View style={styles.metricRow}>
+      {/* Time Filter */}
+      <View style={styles.cardBlock}>
+        <Text style={styles.fieldLabel}>{lang === "en" ? "Time Range" : "Zeitraum"}</Text>
+        <View style={styles.wrap}>
+          {renderPill("Today", timeFilter === "today", () => setTimeFilter("today"))}
+          {renderPill("This Week", timeFilter === "week", () => setTimeFilter("week"))}
+          {renderPill("This Month", timeFilter === "month", () => setTimeFilter("month"))}
+          {renderPill("Custom Range", timeFilter === "custom", () => setTimeFilter("custom"))}
+        </View>
+        {timeFilter === "custom" && (
+          <View style={styles.customRow}>
+            <TextInput
+              placeholder="From (YYYY-MM-DD)"
+              value={customFrom}
+              onChangeText={setCustomFrom}
+              style={styles.dateInput}
+            />
+            <TextInput
+              placeholder="To (YYYY-MM-DD)"
+              value={customTo}
+              onChangeText={setCustomTo}
+              style={styles.dateInput}
+            />
+          </View>
+        )}
+      </View>
+
+      {section === "revenue" &&
+        (roleAccess.accountant.canViewRevenue ? (
+          <View style={styles.metricGrid}>
             <View style={styles.metric}>
-              <Text style={styles.metricLabel}>
-                {lang === "en" ? "Total Revenue" : "Gesamtumsatz"}
-              </Text>
-              <Text style={styles.metricValue}>{money(totalRevenue)}</Text>
+              <Text style={styles.metricLabel}>Total Order Value</Text>
+              <Text style={styles.metricValue}>{money(totalOrderValue)}</Text>
             </View>
             <View style={styles.metric}>
-              <Text style={styles.metricLabel}>{lang === "en" ? "Cash" : "Bar"}</Text>
-              <Text style={styles.metricValue}>{money(cashTotal)}</Text>
+              <Text style={styles.metricLabel}>Completed Sales</Text>
+              <Text style={styles.metricValue}>{money(completedSales)}</Text>
             </View>
             <View style={styles.metric}>
-              <Text style={styles.metricLabel}>{lang === "en" ? "Card" : "Karte"}</Text>
-              <Text style={styles.metricValue}>{money(cardTotal)}</Text>
+              <Text style={styles.metricLabel}>Cancelled Value</Text>
+              <Text style={styles.metricValue}>{money(cancelledOrdersValue)}</Text>
+            </View>
+            <View style={styles.metric}>
+              <Text style={styles.metricLabel}>Pending Payments</Text>
+              <Text style={styles.metricValue}>{money(pendingPayments)}</Text>
             </View>
           </View>
         ) : (
@@ -100,23 +178,46 @@ export function AccountantView({ lang }: { lang: Lang }) {
                 : "Umsatzübersicht durch Admin gesperrt."}
             </Text>
           </View>
-        )
-      )}
+        ))}
 
-      {section === "ledger" && (
-        roleAccess.accountant.canViewOrderLedger ? (
+      {section === "ledger" &&
+        (roleAccess.accountant.canViewOrderLedger ? (
           <View style={styles.cardBlock}>
             <Text style={styles.blockHeading}>
               {lang === "en" ? "Order Financial Ledger" : "Bestell-Finanzübersicht"}
             </Text>
-            {orders.map((order) => (
+
+            <View style={styles.searchBox}>
+              <Feather name="search" size={16} color="#B88A3E" />
+              <TextInput
+                placeholder={
+                  lang === "en"
+                    ? "Search order # or customer name..."
+                    : "Bestellnr. oder Kunde suchen..."
+                }
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                style={styles.searchInput}
+              />
+            </View>
+
+            <View style={styles.wrap}>
+              {renderPill("All Pay", payFilter === "all", () => setPayFilter("all"))}
+              {renderPill("Cash", payFilter === "cash", () => setPayFilter("cash"))}
+              {renderPill("Card / Visa", payFilter === "card", () => setPayFilter("card"))}
+              {renderPill("Sort: Date", sortBy === "date", () => setSortBy("date"))}
+              {renderPill("Sort: Amount", sortBy === "amount", () => setSortBy("amount"))}
+            </View>
+
+            {ledgerOrders.map((order) => (
               <View key={order.id} style={styles.ledgerRow}>
                 <View style={styles.ledgerMeta}>
                   <Text style={styles.ledgerId}>
                     #{order.id} · {order.customerName}
                   </Text>
                   <Text style={styles.bodySmall}>
-                    {order.district} · {order.paymentMethod.toUpperCase()} · {order.status}
+                    {order.createdAt} · {order.paymentMethod.toUpperCase()} ·{" "}
+                    {order.status.replace(/_/g, " ")}
                   </Text>
                 </View>
                 <Text style={styles.price}>{money(order.total)}</Text>
@@ -131,8 +232,7 @@ export function AccountantView({ lang }: { lang: Lang }) {
                 : "Bestellübersicht durch Admin gesperrt."}
             </Text>
           </View>
-        )
-      )}
+        ))}
     </View>
   );
 }
@@ -178,12 +278,54 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
   },
-  metricRow: { flexDirection: "row", gap: 9 },
-  metric: { flex: 1, backgroundColor: "#3B2314", borderRadius: 20, padding: 14 },
+  fieldLabel: {
+    color: "#B88A3E",
+    fontSize: 11,
+    textTransform: "uppercase",
+    fontWeight: "700",
+    letterSpacing: 1,
+  },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  pill: {
+    backgroundColor: "#F3ECE0",
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  pillActive: { backgroundColor: "#B88A3E" },
+  pillText: { color: "#3B2314", fontSize: 11, fontWeight: "700" },
+  pillTextActive: { color: "#FFFFFF" },
+  customRow: { flexDirection: "row", gap: 8 },
+  dateInput: {
+    flex: 1,
+    backgroundColor: "#F3ECE0",
+    borderRadius: 12,
+    padding: 10,
+    color: "#3B2314",
+    fontSize: 12,
+  },
+  metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
+  metric: {
+    width: "48%",
+    flexGrow: 1,
+    backgroundColor: "#3B2314",
+    borderRadius: 20,
+    padding: 14,
+  },
   metricLabel: { color: "#E8DEC8", fontSize: 10, textTransform: "uppercase", letterSpacing: 1 },
   metricValue: { color: "#FFFFFF", fontSize: 20, fontWeight: "700", marginTop: 6 },
   cardBlock: { backgroundColor: "#FFFFFF", borderRadius: 24, padding: 18, gap: 10 },
   blockHeading: { color: "#3B2314", fontSize: 20, fontWeight: "700" },
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#F3ECE0",
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  searchInput: { flex: 1, color: "#3B2314", fontSize: 13 },
   body: { color: "#3B2314", fontSize: 14, lineHeight: 20, textAlign: "center" },
   bodySmall: { color: "#3B2314", opacity: 0.72, fontSize: 12, lineHeight: 17 },
   ledgerRow: {

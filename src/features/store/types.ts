@@ -2,6 +2,7 @@ export type Lang = "en" | "de";
 export type Tab =
   | "home"
   | "menu"
+  | "plate"
   | "cart"
   | "account"
   | "admin"
@@ -12,7 +13,15 @@ export type Tab =
 export type UserRole = "client" | "admin" | "employee" | "accountant" | "driver";
 export type CardLayout = "grid" | "horizontal";
 export type Category = "hot" | "room" | "cold" | "baklava" | "maamoul" | "cakes" | "custom";
-export type OrderStatus = "not_processed" | "assigned_to_driver" | "delivered";
+export type OrderStatus =
+  | "placed"
+  | "confirmed"
+  | "preparing"
+  | "out_for_delivery"
+  | "delivered"
+  | "cancelled"
+  | "failed_delivery";
+export type DeliveryStage = "assigned" | "picked_up" | "on_the_way" | "delivered" | "failed";
 export type PaymentMethod = "cash" | "card";
 
 export type Product = {
@@ -31,12 +40,15 @@ export type Product = {
 };
 
 export type CartItem = {
+  id: string;
   product: Product;
   weightIndex: number;
   weight: string;
   syrup: string;
   price: number;
   quantity: number;
+  isCustomPlate?: boolean;
+  plateSummary?: string;
 };
 
 export type Driver = {
@@ -68,10 +80,16 @@ export type Order = {
   items: OrderItemSummary[];
   total: number;
   status: OrderStatus;
+  deliveryStage?: DeliveryStage;
+  failureReason?: string;
+  reshipRequested?: boolean;
+  reshipReason?: string;
+  originalOrderId?: string;
   assignedDriverId?: string;
   rating?: number;
   feedbackText?: string;
   createdAt: string;
+  createdAtMs: number;
 };
 
 export type RoleAccessConfig = {

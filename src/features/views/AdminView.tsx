@@ -1,15 +1,38 @@
 import { Feather } from "@expo/vector-icons";
 import { useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { WEIGHTS } from "@/features/store/seed-data";
-import { AccountUser, Lang, UserRole } from "@/features/store/types";
+import {
+  ActivityIndicator,
+  Image,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { ActionButton } from "@/components/ui/ActionButton";
+import { DEFAULT_WEIGHT_PRICES, WEIGHTS } from "@/features/store/seed-data";
+import { AccountUser, Category, Lang, Product, UserRole } from "@/features/store/types";
 import { useAppStore } from "@/features/store/use-app-store";
 
-type AdminSection = "hub" | "roles" | "layout" | "catalog" | "feedback";
+type AdminSection = "hub" | "sales" | "roles" | "layout" | "catalog" | "feedback";
+type SalesPeriod = "weekly" | "monthly" | "yearly";
 
 const PREVIEW =
   "https://app-c6yk4k4xzt7a55776pkrtkmtjql5wv5fv5v3x42nikgmbg7oo66a.makeproxy-c.figma.site";
 const SIZE_SHORT_LABELS = ["½ oz", "1 oz", "0.5 kg", "1.0 kg", "1.5 kg"];
+const CATEGORIES: Category[] = ["hot", "room", "cold", "baklava", "maamoul", "cakes", "custom"];
+const IMAGE_PRESETS = [
+  "kunafa.jpg",
+  "baklava.jpg",
+  "mabroumeh.jpg",
+  "cashew.jpg",
+  "barazek.jpg",
+  "date-maamoul.jpg",
+  "pistachio-cake.jpg",
+  "chocolate-cake.jpg",
+];
+const DAY_MS = 86_400_000;
 const money = (price: number) => `€ ${price.toFixed(2)}`;
 
 export function AdminView({ lang }: { lang: Lang }) {
@@ -25,11 +48,28 @@ export function AdminView({ lang }: { lang: Lang }) {
     products,
     updateProduct,
     updateProductSizePrice,
+    addProduct,
+    deleteProduct,
+    moveProductInCategory,
     orders,
   } = useAppStore();
 
   const [section, setSection] = useState<AdminSection>("hub");
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
+
+  // Sales popup & period
+  const [salesPopupOpen, setSalesPopupOpen] = useState(false);
+  const [salesPeriod, setSalesPeriod] = useState<SalesPeriod>("weekly");
+
+  // Add New Product modal
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newNameEn, setNewNameEn] = useState("");
+  const [newNameDe, setNewNameDe] = useState("");
+  const [newDescEn, setNewDescEn] = useState("");
+  const [newCategory, setNewCategory] = useState<Category>("baklava");
+  const [newImage, setNewImage] = useState("baklava.jpg");
+  const [newVegan, setNewVegan] = useState(true);
+  const [newPrice, setNewPrice] = useState("4.5");
 
   // Flying Role / Edit modals for signed-up accounts
   const [roleModalAccount, setRoleModalAccount] = useState<AccountUser | null>(null);
@@ -41,9 +81,44 @@ export function AdminView({ lang }: { lang: Lang }) {
   const [editEmail, setEditEmail] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [isSavingInfo, setIsSavingInfo] = useState(false);
+  const [now] = useState(() => Date.now());
 
-  const totalSales = orders.reduce((sum, o) => sum + o.total, 0);
-  const activeOrders = orders.filter((o) => o.status !== "delivered").length;
+  const validOrders = orders.filter((o) => o.status !== "cancelled");
+  const totalSales = validOrders.reduce((sum, o) => sum + o.total, 0);
+  const todaySales = validOrders
+    .filter((o) => now - o.createdAtMs <= DAY_MS)
+    .reduce((sum, o) => sum + o.total, 0);
+  const weekSales = validOrders
+    .filter((o) => now - o.createdAtMs <= 7 * DAY_MS)
+    .reduce((sum, o) => sum + o.total, 0);
+  const monthSales = validOrders
+    .filter((o) => now - o.createdAtMs <= 30 * DAY_MS)
+    .reduce((sum, o) => sum + o.total, 0);
+  const yearSales = validOrders
+    .filter((o) => now - o.createdAtMs <= 365 * DAY_MS)
+    .reduce((sum, o) => sum + o.total, 0);
+
+  // Best-selling & least-selling products
+  const productSalesMap = products.map((p) => {
+    let units = 0;
+    let revenue = 0;
+    validOrders.forEach((o) => {
+      o.items.forEach((item) => {
+        if (item.productId === p.id) {
+          units += item.quantity;
+          revenue += item.price * item.quantity;
+        }
+      });
+    });
+    return { product: p, units, revenue };
+  });
+  const sortedBySales = [...productSalesMap].sort((a, b) => b.units - a.units);
+  const bestSelling = sortedBySales.slice(0, 3);
+  const leastSelling = [...sortedBySales].reverse().slice(0, 3);
+
+  const activeOrders = orders.filter(
+    (o) => o.status !== "delivered" && o.status !== "cancelled",
+  ).length;
   const ratedOrders = orders.filter((o) => typeof o.rating === "number");
   const avgRating =
     ratedOrders.length > 0
@@ -61,19 +136,28 @@ export function AdminView({ lang }: { lang: Lang }) {
   const topRatings = ratedOrders.filter((o) => o.rating === 5);
 
   const featureButtons: {
-    key: Exclude<AdminSection, "hub">;
+    key: "sales" | "roles" | "layout" | "catalog" | "feedback";
     icon: keyof typeof Feather.glyphMap;
     title: string;
     subtitle: string;
   }[] = [
+    {
+      key: "sales",
+      icon: "trending-up",
+      title: lang === "en" ? "Sales" : "Umsätze",
+      subtitle:
+        lang === "en"
+          ? `Today ${money(todaySales)} · Week ${money(weekSales)} · Month ${money(monthSales)}`
+          : `Heute ${money(todaySales)} · Woche ${money(weekSales)}`,
+    },
     {
       key: "roles",
       icon: "users",
       title: lang === "en" ? "Role Access" : "Rollenzugriff",
       subtitle:
         lang === "en"
-          ? "Control Employee & Accountant permissions"
-          : "Rechte für Mitarbeiter & Buchhaltung",
+          ? `${accounts.length} accounts · Employee & Accountant permissions`
+          : `${accounts.length} Konten · Rechte steuern`,
     },
     {
       key: "layout",
@@ -87,11 +171,11 @@ export function AdminView({ lang }: { lang: Lang }) {
     {
       key: "catalog",
       icon: "tag",
-      title: lang === "en" ? "Menu & Size Pricing" : "Sortiment & Preise",
+      title: lang === "en" ? "Menu, Items & Pricing" : "Sortiment & Preise",
       subtitle:
         lang === "en"
-          ? "Home/Menu visibility, descriptions & prices"
-          : "Sichtbarkeit, Beschreibung & Größenpreise",
+          ? `${products.length} items · Add, edit, reorder, categories & vegan`
+          : `${products.length} Artikel · Hinzufügen & bearbeiten`,
     },
     {
       key: "feedback",
@@ -160,6 +244,30 @@ export function AdminView({ lang }: { lang: Lang }) {
 
   const editingProduct = products.find((p) => p.id === editingProductId) ?? null;
 
+  const handleCreateProduct = () => {
+    if (!newNameEn.trim()) return;
+    const basePrice = Number(newPrice) > 0 ? Number(newPrice) : DEFAULT_WEIGHT_PRICES[0];
+    const created: Product = {
+      id: `prod-${Date.now()}`,
+      name: newNameEn.trim(),
+      de: newNameDe.trim() || newNameEn.trim(),
+      description: newDescEn.trim() || "Authentic handcrafted sweet.",
+      descriptionDe: newDescEn.trim() || "Handgemachte Spezialität.",
+      category: newCategory,
+      pricesBySize: [basePrice, basePrice * 1.8, basePrice * 4, basePrice * 7.5, basePrice * 11],
+      image: newImage.trim() || "baklava.jpg",
+      vegan: newVegan,
+      available: true,
+      showOnHome: true,
+      showOnMenu: true,
+    };
+    addProduct(created);
+    setAddModalOpen(false);
+    setNewNameEn("");
+    setNewNameDe("");
+    setNewDescEn("");
+  };
+
   return (
     <View style={styles.sectionNarrow}>
       <Text style={styles.eyebrow}>Al-Anabtawi · Berlin</Text>
@@ -185,7 +293,13 @@ export function AdminView({ lang }: { lang: Lang }) {
           {featureButtons.map((feat) => (
             <Pressable
               key={feat.key}
-              onPress={() => setSection(feat.key)}
+              onPress={() => {
+                if (feat.key === "sales") {
+                  setSalesPopupOpen(true);
+                } else {
+                  setSection(feat.key);
+                }
+              }}
               style={styles.featureButtonCard}
             >
               <View style={styles.featureIconWrap}>
@@ -201,14 +315,82 @@ export function AdminView({ lang }: { lang: Lang }) {
         </View>
       )}
 
+      {section === "sales" && (
+        <View style={styles.cardBlock}>
+          {renderBackButton(
+            lang === "en"
+              ? `Sales Report (${salesPeriod.toUpperCase()})`
+              : `Umsatzbericht (${salesPeriod.toUpperCase()})`,
+          )}
+
+          <View style={styles.wrap}>
+            {(["weekly", "monthly", "yearly"] as SalesPeriod[]).map((p) =>
+              renderToggle(p.toUpperCase(), salesPeriod === p, () => setSalesPeriod(p)),
+            )}
+          </View>
+
+          <View style={styles.salesGrid}>
+            <View style={styles.salesStatCard}>
+              <Text style={styles.salesStatLabel}>{lang === "en" ? "Today" : "Heute"}</Text>
+              <Text style={styles.salesStatVal}>{money(todaySales)}</Text>
+            </View>
+            <View style={styles.salesStatCard}>
+              <Text style={styles.salesStatLabel}>{lang === "en" ? "This Week" : "Woche"}</Text>
+              <Text style={styles.salesStatVal}>{money(weekSales)}</Text>
+            </View>
+            <View style={styles.salesStatCard}>
+              <Text style={styles.salesStatLabel}>{lang === "en" ? "This Month" : "Monat"}</Text>
+              <Text style={styles.salesStatVal}>{money(monthSales)}</Text>
+            </View>
+            <View style={styles.salesStatCard}>
+              <Text style={styles.salesStatLabel}>
+                {salesPeriod === "weekly"
+                  ? "Selected: Weekly"
+                  : salesPeriod === "monthly"
+                    ? "Selected: Monthly"
+                    : "Selected: Yearly"}
+              </Text>
+              <Text style={styles.salesStatVal}>
+                {money(
+                  salesPeriod === "weekly"
+                    ? weekSales
+                    : salesPeriod === "monthly"
+                      ? monthSales
+                      : yearSales,
+                )}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={styles.fieldLabel}>
+            {lang === "en" ? "Best-Selling Products" : "Meistverkaufte Produkte"}
+          </Text>
+          {bestSelling.map(({ product, units, revenue }) => (
+            <View key={product.id} style={styles.salesRankRow}>
+              <Text style={styles.itemName}>{lang === "en" ? product.name : product.de}</Text>
+              <Text style={styles.price}>
+                {units} sold · {money(revenue)}
+              </Text>
+            </View>
+          ))}
+
+          <Text style={styles.fieldLabel}>
+            {lang === "en" ? "Least-Selling Products" : "Am wenigsten verkaufte Produkte"}
+          </Text>
+          {leastSelling.map(({ product, units, revenue }) => (
+            <View key={product.id} style={styles.salesRankRow}>
+              <Text style={styles.itemName}>{lang === "en" ? product.name : product.de}</Text>
+              <Text style={styles.bodySmall}>
+                {units} sold · {money(revenue)}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+
       {section === "roles" && (
         <View style={styles.cardBlock}>
           {renderBackButton(lang === "en" ? "Role Access Control" : "Rollenzugriff")}
-          <Text style={styles.bodySmall}>
-            {lang === "en"
-              ? "Tap any button below to enable or disable access for Employee and Accountant."
-              : "Tippe auf eine Schaltfläche, um Rechte zu ändern."}
-          </Text>
 
           <Text style={styles.fieldLabel}>
             {lang === "en" ? `Signed-Up Accounts (${accounts.length})` : `Konten (${accounts.length})`}
@@ -274,54 +456,6 @@ export function AdminView({ lang }: { lang: Lang }) {
               )}
             </View>
           </View>
-
-          <Text style={styles.fieldLabel}>
-            {lang === "en" ? `Signed-Up Accounts (${accounts.length})` : `Konten (${accounts.length})`}
-          </Text>
-          {accounts.map((acc) => (
-            <View key={acc.id} style={styles.accountCard}>
-              <View style={styles.accountTop}>
-                <View style={styles.accountInfo}>
-                  <Text style={styles.itemName}>{acc.name}</Text>
-                  <Text style={styles.bodySmall}>{acc.email}</Text>
-                  <Text style={styles.bodySmall}>{acc.phone}</Text>
-                </View>
-                <View style={styles.roleBadge}>
-                  <Text style={styles.roleBadgeText}>{acc.role.toUpperCase()}</Text>
-                </View>
-              </View>
-              <View style={styles.accountActions}>
-                <Pressable
-                  onPress={() => {
-                    setRoleModalAccount(acc);
-                    setSelectedRole(acc.role);
-                    setIsSavingRole(false);
-                  }}
-                  style={styles.accountActionPrimary}
-                >
-                  <Feather name="shield" size={14} color="#FFFFFF" />
-                  <Text style={styles.accountActionPrimaryText}>
-                    {lang === "en" ? "Role" : "Rolle"}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setEditModalAccount(acc);
-                    setEditName(acc.name);
-                    setEditEmail(acc.email);
-                    setEditPhone(acc.phone);
-                    setIsSavingInfo(false);
-                  }}
-                  style={styles.accountActionSecondary}
-                >
-                  <Feather name="edit-2" size={14} color="#3B2314" />
-                  <Text style={styles.accountActionSecondaryText}>
-                    {lang === "en" ? "Edit" : "Bearbeiten"}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          ))}
 
           <View style={styles.roleBox}>
             <Text style={styles.itemName}>{lang === "en" ? "Accountant Role" : "Buchhaltung"}</Text>
@@ -404,16 +538,27 @@ export function AdminView({ lang }: { lang: Lang }) {
                 ? editingProduct.name
                 : editingProduct.de
               : lang === "en"
-                ? "Menu & Size Pricing"
+                ? "Menu, Items & Pricing"
                 : "Sortiment & Preise",
+          )}
+
+          {!editingProduct && (
+            <ActionButton
+              onPress={() => setAddModalOpen(true)}
+              delayMs={220}
+              spinnerColor="#FFFFFF"
+              style={styles.addNewBtn}
+            >
+              <Feather name="plus-circle" size={16} color="#FFFFFF" />
+              <Text style={styles.addNewBtnText}>
+                {lang === "en" ? "Add New Product" : "Neues Produkt hinzufügen"}
+              </Text>
+            </ActionButton>
           )}
 
           {editingProduct ? (
             <View style={styles.productControlCard}>
-              <Pressable
-                onPress={() => setEditingProductId(null)}
-                style={styles.backToListButton}
-              >
+              <Pressable onPress={() => setEditingProductId(null)} style={styles.backToListButton}>
                 <Feather name="chevron-left" size={16} color="#B88A3E" />
                 <Text style={styles.backToListText}>
                   {lang === "en" ? "Back to item list" : "Zurück zur Liste"}
@@ -432,15 +577,53 @@ export function AdminView({ lang }: { lang: Lang }) {
                 {renderToggle("Show on Menu", editingProduct.showOnMenu, () =>
                   updateProduct(editingProduct.id, { showOnMenu: !editingProduct.showOnMenu }),
                 )}
+                {renderToggle(editingProduct.vegan ? "Vegan: Yes" : "Vegan: No", editingProduct.vegan, () =>
+                  updateProduct(editingProduct.id, { vegan: !editingProduct.vegan }),
+                )}
+              </View>
+
+              <Text style={styles.fieldLabel}>Name (EN)</Text>
+              <TextInput
+                value={editingProduct.name}
+                onChangeText={(name) => updateProduct(editingProduct.id, { name })}
+                style={styles.descInput}
+              />
+
+              <Text style={styles.fieldLabel}>Name (DE)</Text>
+              <TextInput
+                value={editingProduct.de}
+                onChangeText={(de) => updateProduct(editingProduct.id, { de })}
+                style={styles.descInput}
+              />
+
+              <Text style={styles.fieldLabel}>Category</Text>
+              <View style={styles.wrap}>
+                {CATEGORIES.map((cat) =>
+                  renderToggle(cat.toUpperCase(), editingProduct.category === cat, () =>
+                    updateProduct(editingProduct.id, { category: cat }),
+                  ),
+                )}
+              </View>
+
+              <Text style={styles.fieldLabel}>Image File / Preset</Text>
+              <TextInput
+                value={editingProduct.image}
+                onChangeText={(image) => updateProduct(editingProduct.id, { image })}
+                style={styles.descInput}
+              />
+              <View style={styles.wrap}>
+                {IMAGE_PRESETS.map((img) =>
+                  renderToggle(img.replace(".jpg", ""), editingProduct.image === img, () =>
+                    updateProduct(editingProduct.id, { image: img }),
+                  ),
+                )}
               </View>
 
               <Text style={styles.fieldLabel}>
-                {lang === "en" ? "Description" : "Beschreibung"}
+                {lang === "en" ? "Description (EN)" : "Beschreibung (DE)"}
               </Text>
               <TextInput
-                value={
-                  lang === "en" ? editingProduct.description : editingProduct.descriptionDe
-                }
+                value={lang === "en" ? editingProduct.description : editingProduct.descriptionDe}
                 onChangeText={(text) =>
                   updateProduct(
                     editingProduct.id,
@@ -473,14 +656,25 @@ export function AdminView({ lang }: { lang: Lang }) {
                   </View>
                 ))}
               </View>
+
+              <ActionButton
+                onPress={() => {
+                  deleteProduct(editingProduct.id);
+                  setEditingProductId(null);
+                }}
+                delayMs={350}
+                spinnerColor="#FFFFFF"
+                style={styles.deleteBtn}
+              >
+                <Feather name="trash-2" size={14} color="#FFFFFF" />
+                <Text style={styles.deleteBtnText}>
+                  {lang === "en" ? "Delete Product" : "Produkt löschen"}
+                </Text>
+              </ActionButton>
             </View>
           ) : (
             products.map((p) => (
-              <Pressable
-                key={p.id}
-                onPress={() => setEditingProductId(p.id)}
-                style={styles.productRowButton}
-              >
+              <View key={p.id} style={styles.productRowButton}>
                 <Image
                   source={{ uri: `${PREVIEW}/assets/products/${p.image}` }}
                   style={styles.adminImage}
@@ -488,14 +682,28 @@ export function AdminView({ lang }: { lang: Lang }) {
                 <View style={styles.adminMeta}>
                   <Text style={styles.itemName}>{lang === "en" ? p.name : p.de}</Text>
                   <Text style={styles.bodySmall}>
-                    {p.available ? "Available" : "Hidden"} · {p.showOnHome ? "Home" : "Menu only"} ·{" "}
+                    {p.category.toUpperCase()} · {p.vegan ? "Vegan" : "Classic"} ·{" "}
                     {money(p.pricesBySize[0] ?? 0)}
                   </Text>
                 </View>
-                <View style={styles.editPill}>
-                  <Text style={styles.editPillText}>{lang === "en" ? "Edit" : "Bearbeiten"}</Text>
+                <View style={styles.reorderCols}>
+                  <Pressable
+                    onPress={() => moveProductInCategory(p.id, "up")}
+                    style={styles.arrowBtn}
+                  >
+                    <Feather name="arrow-up" size={13} color="#3B2314" />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => moveProductInCategory(p.id, "down")}
+                    style={styles.arrowBtn}
+                  >
+                    <Feather name="arrow-down" size={13} color="#3B2314" />
+                  </Pressable>
                 </View>
-              </Pressable>
+                <Pressable onPress={() => setEditingProductId(p.id)} style={styles.editPill}>
+                  <Text style={styles.editPillText}>{lang === "en" ? "Edit" : "Edit"}</Text>
+                </Pressable>
+              </View>
             ))
           )}
         </View>
@@ -548,6 +756,117 @@ export function AdminView({ lang }: { lang: Lang }) {
           )}
         </View>
       )}
+
+      {/* Sales Period Popup */}
+      <Modal
+        visible={salesPopupOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSalesPopupOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.flyingModalCard}>
+            <View style={styles.modalTopRow}>
+              <Text style={styles.modalTitle}>
+                {lang === "en" ? "Select Sales Period" : "Zeitraum wählen"}
+              </Text>
+              <Pressable onPress={() => setSalesPopupOpen(false)} style={styles.closeBtn}>
+                <Feather name="x" size={18} color="#3B2314" />
+              </Pressable>
+            </View>
+            {(
+              [
+                { key: "weekly", label: lang === "en" ? "Weekly" : "Wöchentlich", val: weekSales },
+                { key: "monthly", label: lang === "en" ? "Monthly" : "Monatlich", val: monthSales },
+                { key: "yearly", label: lang === "en" ? "Yearly" : "Jährlich", val: yearSales },
+              ] as const
+            ).map((opt) => (
+              <Pressable
+                key={opt.key}
+                onPress={() => {
+                  setSalesPeriod(opt.key);
+                  setSalesPopupOpen(false);
+                  setSection("sales");
+                }}
+                style={styles.roleOptionRow}
+              >
+                <Text style={styles.roleOptionText}>{opt.label}</Text>
+                <Text style={styles.price}>{money(opt.val)}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Add New Product Modal */}
+      <Modal
+        visible={addModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAddModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.flyingModalCard}>
+            <View style={styles.modalTopRow}>
+              <Text style={styles.modalTitle}>
+                {lang === "en" ? "Add New Product" : "Neues Produkt"}
+              </Text>
+              <Pressable onPress={() => setAddModalOpen(false)} style={styles.closeBtn}>
+                <Feather name="x" size={18} color="#3B2314" />
+              </Pressable>
+            </View>
+            <TextInput
+              placeholder="Product Name (EN)"
+              value={newNameEn}
+              onChangeText={setNewNameEn}
+              style={styles.modalInput}
+            />
+            <TextInput
+              placeholder="Produktname (DE)"
+              value={newNameDe}
+              onChangeText={setNewNameDe}
+              style={styles.modalInput}
+            />
+            <TextInput
+              placeholder="Description"
+              value={newDescEn}
+              onChangeText={setNewDescEn}
+              style={styles.modalInput}
+            />
+            <TextInput
+              placeholder="Starting Price (€)"
+              value={newPrice}
+              onChangeText={setNewPrice}
+              keyboardType="decimal-pad"
+              style={styles.modalInput}
+            />
+            <View style={styles.wrap}>
+              {CATEGORIES.map((cat) =>
+                renderToggle(cat, newCategory === cat, () => setNewCategory(cat)),
+              )}
+            </View>
+            <View style={styles.wrap}>
+              {renderToggle(newVegan ? "Vegan: Yes" : "Vegan: No", newVegan, () =>
+                setNewVegan((v) => !v),
+              )}
+              {IMAGE_PRESETS.slice(0, 4).map((img) =>
+                renderToggle(img.replace(".jpg", ""), newImage === img, () => setNewImage(img)),
+              )}
+            </View>
+            <ActionButton
+              onPress={handleCreateProduct}
+              delayMs={350}
+              spinnerColor="#FFFFFF"
+              style={styles.modalSubmitButton}
+            >
+              <Text style={styles.modalSubmitButtonText}>
+                {lang === "en" ? "Create Product" : "Erstellen"}
+              </Text>
+            </ActionButton>
+          </View>
+        </View>
+      </Modal>
+
       {/* Flying Role Change Modal */}
       <Modal
         visible={roleModalAccount !== null}
@@ -773,6 +1092,26 @@ const styles = StyleSheet.create({
   cardBlock: { backgroundColor: "#FFFFFF", borderRadius: 24, padding: 18, gap: 12 },
   body: { color: "#3B2314", fontSize: 14, lineHeight: 20 },
   bodySmall: { color: "#3B2314", opacity: 0.72, fontSize: 12, lineHeight: 17 },
+  salesGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  salesStatCard: {
+    width: "48%",
+    flexGrow: 1,
+    backgroundColor: "#F3ECE0",
+    borderRadius: 16,
+    padding: 12,
+    gap: 4,
+  },
+  salesStatLabel: { color: "#B88A3E", fontSize: 11, fontWeight: "700", textTransform: "uppercase" },
+  salesStatVal: { color: "#3B2314", fontSize: 18, fontWeight: "700" },
+  salesRankRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#F3ECE0",
+    borderRadius: 14,
+    padding: 10,
+  },
+  price: { color: "#B88A3E", fontWeight: "700", fontSize: 13 },
   roleBox: {
     borderWidth: 1,
     borderColor: "#E8DEC8",
@@ -780,7 +1119,7 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 8,
   },
-  itemName: { color: "#3B2314", fontWeight: "700", fontSize: 15 },
+  itemName: { color: "#3B2314", fontWeight: "700", fontSize: 14 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   togglePill: {
     borderRadius: 18,
@@ -807,13 +1146,31 @@ const styles = StyleSheet.create({
   layoutChoiceActive: { backgroundColor: "#B88A3E", borderColor: "#B88A3E" },
   layoutChoiceTitle: { color: "#3B2314", fontSize: 13, fontWeight: "700", textAlign: "center" },
   layoutChoiceTitleActive: { color: "#FFFFFF" },
+  addNewBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#3B2314",
+    borderRadius: 18,
+    paddingVertical: 11,
+  },
+  addNewBtnText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
   productRowButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 8,
     padding: 10,
     borderRadius: 16,
     backgroundColor: "#F3ECE0",
+  },
+  reorderCols: { flexDirection: "row", gap: 4 },
+  arrowBtn: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 10,
+    padding: 6,
+    borderWidth: 1,
+    borderColor: "#E8DEC8",
   },
   editPill: {
     backgroundColor: "#FFFFFF",
@@ -833,7 +1190,7 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 10,
   },
-  adminImage: { width: 48, height: 48, borderRadius: 12 },
+  adminImage: { width: 46, height: 46, borderRadius: 12 },
   adminMeta: { flex: 1, gap: 3 },
   fieldLabel: {
     color: "#B88A3E",
@@ -861,6 +1218,17 @@ const styles = StyleSheet.create({
     fontSize: 13,
     backgroundColor: "#FFFFFF",
   },
+  deleteBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "#9E3A2B",
+    borderRadius: 16,
+    paddingVertical: 10,
+    marginTop: 4,
+  },
+  deleteBtnText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
   analysisCard: {
     backgroundColor: "#F3ECE0",
     borderRadius: 18,

@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 export type NavTab =
   | "home"
   | "menu"
+  | "plate"
   | "cart"
   | "account"
   | "admin"
@@ -23,6 +24,7 @@ type BottomNavBarProps = {
 const BASE_ITEMS: { key: NavTab; icon: keyof typeof Feather.glyphMap }[] = [
   { key: "home", icon: "home" },
   { key: "menu", icon: "grid" },
+  { key: "plate", icon: "disc" },
   { key: "cart", icon: "shopping-bag" },
   { key: "account", icon: "user" },
 ];

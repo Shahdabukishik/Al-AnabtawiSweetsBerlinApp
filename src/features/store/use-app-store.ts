@@ -10,9 +10,11 @@ import {
 import {
   AccountUser,
   CardLayout,
+  DeliveryStage,
   Driver,
   Order,
   OrderItemSummary,
+  OrderStatus,
   PaymentMethod,
   Product,
   RoleAccessConfig,
@@ -52,9 +54,16 @@ type AppStore = {
   setCardLayout: (layout: CardLayout) => void;
   updateProduct: (productId: string, patch: Partial<Product>) => void;
   updateProductSizePrice: (productId: string, sizeIndex: number, price: number) => void;
+  addProduct: (product: Product) => void;
+  deleteProduct: (productId: string) => void;
+  moveProductInCategory: (productId: string, direction: "up" | "down") => void;
   placeOrder: (input: PlaceOrderInput) => string;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => void;
   processOrderWithDriver: (orderId: string, driverId: string) => void;
+  unassignOrderDriver: (orderId: string) => void;
+  advanceDriverStage: (orderId: string, stage: DeliveryStage, failureReason?: string) => void;
   markOrderDelivered: (orderId: string) => void;
+  requestOrderReship: (orderId: string, reason: string) => string;
   submitOrderFeedback: (orderId: string, rating: number, feedbackText: string) => void;
 };
 
@@ -102,6 +111,20 @@ export const useAppStore = create<AppStore>((set, get) => ({
     set({ session: { email: existing.email, name, role, driverId } });
   },
 
+  switchRole: (role) =>
+    set((state) => {
+      if (!state.session) return state;
+      return {
+        session: {
+          ...state.session,
+          role,
+          driverId: role === "driver" ? (state.session.driverId ?? "drv-1") : undefined,
+        },
+      };
+    }),
+
+  signOut: () => set({ session: null }),
+
   updateAccountRole: (accountId, role) =>
     set((state) => {
       const target = state.accounts.find((a) => a.id === accountId);
@@ -114,9 +137,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return {
         accounts: nextAccounts,
         session:
-          isCurrentUser && state.session
-            ? { ...state.session, role, driverId }
-            : state.session,
+          isCurrentUser && state.session ? { ...state.session, role, driverId } : state.session,
       };
     }),
 
@@ -148,20 +169,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
       };
     }),
 
-  switchRole: (role) =>
-    set((state) => {
-      if (!state.session) return state;
-      return {
-        session: {
-          ...state.session,
-          role,
-          driverId: role === "driver" ? (state.session.driverId ?? "drv-1") : undefined,
-        },
-      };
-    }),
-
-  signOut: () => set({ session: null }),
-
   updateEmployeeAccess: (patch) =>
     set((state) => ({
       roleAccess: {
@@ -190,14 +197,45 @@ export const useAppStore = create<AppStore>((set, get) => ({
       products: state.products.map((p) => {
         if (p.id !== productId) return p;
         const nextPrices = [...p.pricesBySize];
-        nextPrices[sizeIndex] = Number.isFinite(price) && price >= 0 ? price : (nextPrices[sizeIndex] ?? 0);
+        nextPrices[sizeIndex] =
+          Number.isFinite(price) && price >= 0 ? price : (nextPrices[sizeIndex] ?? 0);
         return { ...p, pricesBySize: nextPrices };
       }),
     })),
 
+  addProduct: (product) =>
+    set((state) => ({
+      products: [...state.products, product],
+    })),
+
+  deleteProduct: (productId) =>
+    set((state) => ({
+      products: state.products.filter((p) => p.id !== productId),
+    })),
+
+  moveProductInCategory: (productId, direction) =>
+    set((state) => {
+      const target = state.products.find((p) => p.id === productId);
+      if (!target) return state;
+      const sameCategoryIndices = state.products
+        .map((p, idx) => (p.category === target.category ? idx : -1))
+        .filter((idx) => idx !== -1);
+      const currentGlobalIdx = state.products.findIndex((p) => p.id === productId);
+      const posInCat = sameCategoryIndices.indexOf(currentGlobalIdx);
+      const swapPosInCat = direction === "up" ? posInCat - 1 : posInCat + 1;
+      if (swapPosInCat < 0 || swapPosInCat >= sameCategoryIndices.length) return state;
+      const swapGlobalIdx = sameCategoryIndices[swapPosInCat]!;
+      const next = [...state.products];
+      const temp = next[currentGlobalIdx]!;
+      next[currentGlobalIdx] = next[swapGlobalIdx]!;
+      next[swapGlobalIdx] = temp;
+      return { products: next };
+    }),
+
   placeOrder: (input) => {
     const orderId = `ANB-2026-${Math.floor(1050 + Math.random() * 8900)}`;
     const session = get().session;
+    const now = Date.now();
     const newOrder: Order = {
       id: orderId,
       customerEmail: session?.email,
@@ -208,24 +246,93 @@ export const useAppStore = create<AppStore>((set, get) => ({
       paymentMethod: input.paymentMethod,
       items: input.items,
       total: input.total,
-      status: "not_processed",
+      status: "placed",
       createdAt: "Just now",
+      createdAtMs: now,
     };
     set((state) => ({ orders: [newOrder, ...state.orders] }));
     return orderId;
   },
 
+  updateOrderStatus: (orderId, status) =>
+    set((state) => ({
+      orders: state.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
+    })),
+
   processOrderWithDriver: (orderId, driverId) =>
     set((state) => ({
       orders: state.orders.map((o) =>
-        o.id === orderId ? { ...o, status: "assigned_to_driver", assignedDriverId: driverId } : o,
+        o.id === orderId
+          ? { ...o, status: "preparing", deliveryStage: "assigned", assignedDriverId: driverId }
+          : o,
       ),
+    })),
+
+  unassignOrderDriver: (orderId) =>
+    set((state) => ({
+      orders: state.orders.map((o) =>
+        o.id === orderId
+          ? { ...o, status: "placed", assignedDriverId: undefined, deliveryStage: undefined }
+          : o,
+      ),
+    })),
+
+  advanceDriverStage: (orderId, stage, failureReason) =>
+    set((state) => ({
+      orders: state.orders.map((o) => {
+        if (o.id !== orderId) return o;
+        const nextStatus: OrderStatus =
+          stage === "delivered"
+            ? "delivered"
+            : stage === "failed"
+              ? "failed_delivery"
+              : stage === "on_the_way"
+                ? "out_for_delivery"
+                : "preparing";
+        return {
+          ...o,
+          deliveryStage: stage,
+          status: nextStatus,
+          failureReason: stage === "failed" ? failureReason : undefined,
+        };
+      }),
     })),
 
   markOrderDelivered: (orderId) =>
     set((state) => ({
-      orders: state.orders.map((o) => (o.id === orderId ? { ...o, status: "delivered" } : o)),
+      orders: state.orders.map((o) =>
+        o.id === orderId ? { ...o, status: "delivered", deliveryStage: "delivered" } : o,
+      ),
     })),
+
+  requestOrderReship: (orderId, reason) => {
+    const original = get().orders.find((o) => o.id === orderId);
+    const reshipId = `ANB-RESHIP-${Math.floor(1000 + Math.random() * 8900)}`;
+    if (!original) return reshipId;
+    const replacementOrder: Order = {
+      ...original,
+      id: reshipId,
+      originalOrderId: original.id,
+      reshipReason: reason.trim(),
+      total: 0,
+      status: "placed",
+      deliveryStage: undefined,
+      assignedDriverId: undefined,
+      rating: undefined,
+      feedbackText: undefined,
+      createdAt: "Reshipment · Just now",
+      createdAtMs: Date.now(),
+    };
+    set((state) => ({
+      orders: [
+        replacementOrder,
+        ...state.orders.map((o) =>
+          o.id === orderId ? { ...o, reshipRequested: true, reshipReason: reason.trim() } : o,
+        ),
+      ],
+    }));
+    return reshipId;
+  },
 
   submitOrderFeedback: (orderId, rating, feedbackText) =>
     set((state) => ({
