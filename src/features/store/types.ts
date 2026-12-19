@@ -24,6 +24,21 @@ export type OrderStatus =
 export type DeliveryStage = "assigned" | "picked_up" | "on_the_way" | "delivered" | "failed";
 export type PaymentMethod = "cash" | "card";
 
+export type ProductVariant = {
+  id: string;
+  size: string;
+  price: number;
+  sortOrder: number;
+};
+
+export type CategoryItem = {
+  id: string;
+  nameEn: string;
+  nameDe: string;
+  sortOrder: number;
+  isActive: boolean;
+};
+
 export type Product = {
   id: string;
   name: string;
@@ -31,6 +46,11 @@ export type Product = {
   description: string;
   descriptionDe: string;
   category: Category;
+  categoryId?: string | null;
+  categoryNameEn?: string | null;
+  categoryNameDe?: string | null;
+  variants?: ProductVariant[];
+  isFromBackend?: boolean;
   pricesBySize: number[];
   image: string;
   vegan: boolean;
@@ -42,6 +62,7 @@ export type Product = {
 export type CartItem = {
   id: string;
   product: Product;
+  variantId?: string;
   weightIndex: number;
   weight: string;
   syrup: string;
@@ -90,6 +111,8 @@ export type Order = {
   feedbackText?: string;
   createdAt: string;
   createdAtMs: number;
+  isFromBackend?: boolean;
+  orderNumber?: number;
 };
 
 export type RoleAccessConfig = {
@@ -109,10 +132,13 @@ export type RoleAccessConfig = {
 };
 
 export type UserSession = {
+  id?: string;
   email: string;
   name: string;
+  phone?: string | null;
   role: UserRole;
   driverId?: string;
+  isAuthenticated?: boolean;
 };
 
 export type AccountUser = {

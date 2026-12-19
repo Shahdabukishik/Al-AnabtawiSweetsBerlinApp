@@ -1,4 +1,23 @@
+import { Linking } from "react-native";
 import { create } from "zustand";
+import {
+  authApi,
+  cartApi,
+  catalogApi,
+  completeOAuthFromUrl,
+  ordersApi,
+  reviewsApi,
+  usersApi,
+  type BackendReviewStats,
+} from "@/services/api/endpoints";
+import { getApiErrorMessage } from "@/services/api/errors";
+import {
+  mapBackendAccount,
+  mapBackendOrder,
+  mapBackendProduct,
+  mapBackendRole,
+  mapSyrupToBackend,
+} from "@/services/api/mappers";
 import {
   FAKE_AUTH_USERS,
   INITIAL_ACCOUNTS,
@@ -10,6 +29,7 @@ import {
 import {
   AccountUser,
   CardLayout,
+  CategoryItem,
   DeliveryStage,
   Driver,
   Order,
@@ -21,6 +41,20 @@ import {
   UserRole,
   UserSession,
 } from "./types";
+
+type CheckoutBackendInput = {
+  customerName: string;
+  phone: string;
+  district: string;
+  villageDescription: string;
+  paymentMethod: PaymentMethod;
+  items: {
+    productId: string;
+    variantId: string;
+    quantity: number;
+    syrup: string;
+  }[];
+};
 
 type PlaceOrderInput = {
   customerName: string;
@@ -35,11 +69,33 @@ type PlaceOrderInput = {
 type AppStore = {
   session: UserSession | null;
   accounts: AccountUser[];
+  categories: CategoryItem[];
   roleAccess: RoleAccessConfig;
   cardLayout: CardLayout;
   products: Product[];
   orders: Order[];
   drivers: Driver[];
+  apiStatus: "idle" | "loading" | "connected" | "offline";
+  apiError: string | null;
+  reviewStats: BackendReviewStats | null;
+
+  bootstrapBackend: () => Promise<void>;
+  refreshCatalog: () => Promise<void>;
+  refreshOrders: () => Promise<void>;
+  signInWithBackend: (email: string, password: string) => Promise<UserRole>;
+  signInWithGoogleBackend: () => Promise<{
+    cancelled: boolean;
+    redirected: boolean;
+    role?: UserRole;
+  }>;
+  completeGoogleAuthFromUrl: (url: string) => Promise<UserRole | null>;
+  signUpWithBackend: (
+    email: string,
+    password: string,
+    fullName?: string,
+  ) => Promise<{ needsEmailConfirmation: boolean; role?: UserRole }>;
+  submitCheckoutToBackend: (input: CheckoutBackendInput) => Promise<Order>;
+  submitReviewToBackend: (orderId: string, rating: number, comment: string) => Promise<void>;
 
   signIn: (email: string, roleOverride?: UserRole) => void;
   switchRole: (role: UserRole) => void;
@@ -73,14 +129,306 @@ export function getBestDriverForDistrict(drivers: Driver[], district: string): D
   return [...pool].sort((a, b) => b.rating - a.rating)[0];
 }
 
+let authListenerAttached = false;
+let linkingListenerAttached = false;
+
 export const useAppStore = create<AppStore>((set, get) => ({
   session: null,
   accounts: INITIAL_ACCOUNTS,
+  categories: [],
   roleAccess: INITIAL_ROLE_ACCESS,
   cardLayout: "grid",
   products: INITIAL_PRODUCTS,
   orders: INITIAL_ORDERS,
   drivers: INITIAL_DRIVERS,
+  apiStatus: "idle",
+  apiError: null,
+  reviewStats: null,
+
+  bootstrapBackend: async () => {
+    set({ apiStatus: "loading", apiError: null });
+    try {
+      await get().refreshCatalog();
+      try {
+        const stats = await reviewsApi.getStats();
+        set({ reviewStats: stats });
+      } catch {
+        // Non-critical stats endpoint
+      }
+      const syncAuthenticatedSession = async (fallbackEmail?: string | null) => {
+        const profile = await authApi.syncProfile();
+        const role = mapBackendRole(profile.role);
+        set({
+          apiStatus: "connected",
+          apiError: null,
+          session: {
+            id: profile.id,
+            email: profile.email ?? fallbackEmail ?? "",
+            name: profile.fullName || fallbackEmail?.split("@")[0] || "User",
+            phone: profile.phone,
+            role,
+            driverId: role === "driver" ? profile.id : undefined,
+            isAuthenticated: true,
+          },
+        });
+        await get().refreshOrders();
+        if (role === "admin") {
+          try {
+            const usersRes = await usersApi.list();
+            set({ accounts: usersRes.data.map(mapBackendAccount) });
+          } catch {
+            // Leave existing accounts list if forbidden or offline
+          }
+        }
+        return role;
+      };
+
+      if (!authListenerAttached) {
+        authListenerAttached = true;
+        authApi.onAuthStateChange((event, nextSession) => {
+          if (event === "SIGNED_IN" && nextSession && !get().session?.isAuthenticated) {
+            void syncAuthenticatedSession(nextSession.user.email).catch((err) => {
+              set({ apiError: getApiErrorMessage(err) });
+            });
+          } else if (event === "SIGNED_OUT" && get().session?.isAuthenticated) {
+            set({ session: null });
+          }
+        });
+      }
+
+      if (!linkingListenerAttached) {
+        linkingListenerAttached = true;
+        Linking.addEventListener("url", ({ url }) => {
+          void get()
+            .completeGoogleAuthFromUrl(url)
+            .catch((err) => set({ apiError: getApiErrorMessage(err) }));
+        });
+        const initialUrl = await Linking.getInitialURL();
+        if (initialUrl) {
+          await get()
+            .completeGoogleAuthFromUrl(initialUrl)
+            .catch((err) => set({ apiError: getApiErrorMessage(err) }));
+        }
+      }
+
+      const existingSession = await authApi.getSession();
+      if (existingSession) {
+        await syncAuthenticatedSession(existingSession.user.email);
+      }
+      set({ apiStatus: "connected", apiError: null });
+    } catch (error) {
+      set({ apiStatus: "offline", apiError: getApiErrorMessage(error) });
+    }
+  },
+
+  refreshCatalog: async () => {
+    const [categories, productPage, featured] = await Promise.all([
+      catalogApi.listCategories(),
+      catalogApi.listProducts({ limit: 100 }),
+      catalogApi.getFeaturedProducts().catch(() => []),
+    ]);
+    const featuredIds = new Set(featured.map((f) => f.id));
+    const fallbackShowHome = featuredIds.size === 0;
+    const mappedProducts = productPage.data.map((p) =>
+      mapBackendProduct(p, featuredIds, fallbackShowHome),
+    );
+    set({
+      categories,
+      ...(mappedProducts.length > 0 ? { products: mappedProducts } : {}),
+    });
+  },
+
+  refreshOrders: async () => {
+    const session = get().session;
+    if (!session?.isAuthenticated) return;
+    try {
+      if (session.role === "admin" || session.role === "employee") {
+        const res = await ordersApi.listStaffOrders();
+        set({ orders: res.data.map(mapBackendOrder) });
+        return;
+      }
+      if (session.role === "driver") {
+        const res = await ordersApi.listDriverOrders();
+        set({ orders: res.data.map(mapBackendOrder) });
+        return;
+      }
+      const rows = await ordersApi.listMyOrders();
+      set({ orders: rows.map(mapBackendOrder) });
+    } catch (error) {
+      set({ apiError: getApiErrorMessage(error) });
+    }
+  },
+
+  signInWithBackend: async (email, password) => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !password) {
+      throw new Error("Please enter both email and password.");
+    }
+    const authResult = await authApi.signInWithPassword(cleanEmail, password);
+    const profile = await authApi.syncProfile();
+    const role = mapBackendRole(profile.role);
+    set({
+      apiStatus: "connected",
+      apiError: null,
+      session: {
+        id: profile.id,
+        email: profile.email ?? authResult.user.email ?? cleanEmail,
+        name: profile.fullName || cleanEmail.split("@")[0] || "User",
+        phone: profile.phone,
+        role,
+        driverId: role === "driver" ? profile.id : undefined,
+        isAuthenticated: true,
+      },
+    });
+    await get().refreshOrders();
+    await get().refreshCatalog().catch(() => undefined);
+    if (role === "admin") {
+      usersApi
+        .list()
+        .then((res) => set({ accounts: res.data.map(mapBackendAccount) }))
+        .catch(() => undefined);
+    }
+    return role;
+  },
+
+  signInWithGoogleBackend: async () => {
+    const result = await authApi.signInWithGoogle();
+    if (result.redirected || result.cancelled || !result.session) {
+      return { cancelled: result.cancelled, redirected: result.redirected };
+    }
+    const profile = await authApi.syncProfile();
+    const role = mapBackendRole(profile.role);
+    set({
+      apiStatus: "connected",
+      apiError: null,
+      session: {
+        id: profile.id,
+        email: profile.email ?? result.session.user.email ?? "",
+        name: profile.fullName || result.session.user.email?.split("@")[0] || "User",
+        phone: profile.phone,
+        role,
+        driverId: role === "driver" ? profile.id : undefined,
+        isAuthenticated: true,
+      },
+    });
+    await get().refreshOrders();
+    await get().refreshCatalog().catch(() => undefined);
+    if (role === "admin") {
+      usersApi
+        .list()
+        .then((res) => set({ accounts: res.data.map(mapBackendAccount) }))
+        .catch(() => undefined);
+    }
+    return { cancelled: false, redirected: false, role };
+  },
+
+  completeGoogleAuthFromUrl: async (url) => {
+    const session = await completeOAuthFromUrl(url);
+    if (!session) return null;
+    const profile = await authApi.syncProfile();
+    const role = mapBackendRole(profile.role);
+    set({
+      apiStatus: "connected",
+      apiError: null,
+      session: {
+        id: profile.id,
+        email: profile.email ?? session.user.email ?? "",
+        name: profile.fullName || session.user.email?.split("@")[0] || "User",
+        phone: profile.phone,
+        role,
+        driverId: role === "driver" ? profile.id : undefined,
+        isAuthenticated: true,
+      },
+    });
+    await get().refreshOrders();
+    await get().refreshCatalog().catch(() => undefined);
+    if (role === "admin") {
+      usersApi
+        .list()
+        .then((res) => set({ accounts: res.data.map(mapBackendAccount) }))
+        .catch(() => undefined);
+    }
+    return role;
+  },
+
+  signUpWithBackend: async (email, password, fullName) => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !password) {
+      throw new Error("Please enter both email and password.");
+    }
+    const authResult = await authApi.signUpWithPassword(cleanEmail, password, fullName);
+    if (!authResult.session) {
+      return { needsEmailConfirmation: true };
+    }
+    const profile = await authApi.syncProfile();
+    const role = mapBackendRole(profile.role);
+    set({
+      apiStatus: "connected",
+      apiError: null,
+      session: {
+        id: profile.id,
+        email: profile.email ?? authResult.user?.email ?? cleanEmail,
+        name: profile.fullName || fullName || cleanEmail.split("@")[0] || "User",
+        phone: profile.phone,
+        role,
+        driverId: role === "driver" ? profile.id : undefined,
+        isAuthenticated: true,
+      },
+    });
+    await get().refreshOrders();
+    return { needsEmailConfirmation: false, role };
+  },
+
+  submitCheckoutToBackend: async (input) => {
+    const session = get().session;
+    const isAuthenticated = Boolean(session?.isAuthenticated);
+    if (isAuthenticated) {
+      await cartApi.clear().catch(() => undefined);
+      for (const item of input.items) {
+        await cartApi.addItem({
+          productVariantId: item.variantId,
+          quantity: item.quantity,
+          syrupPreference: mapSyrupToBackend(item.syrup),
+        });
+      }
+    }
+    const created = await ordersApi.checkout({
+      customerName: input.customerName.trim() || session?.name || "Berlin Guest",
+      customerPhone: input.phone.trim() || session?.phone || "+49 170 0000 0000",
+      orderType: "DELIVERY",
+      paymentMethod: input.paymentMethod === "card" ? "CARD" : "CASH",
+      address: {
+        addressLine: input.villageDescription.trim() || `${input.district}, Berlin`,
+        city: input.district || "Berlin",
+        additionalDetails: input.villageDescription.trim() || undefined,
+      },
+      ...(!isAuthenticated
+        ? {
+            items: input.items.map((item) => ({
+              productId: item.productId,
+              variantId: item.variantId,
+              quantity: item.quantity,
+            })),
+          }
+        : {}),
+    });
+    const mapped = mapBackendOrder(created);
+    set((state) => ({ orders: [mapped, ...state.orders] }));
+    return mapped;
+  },
+
+  submitReviewToBackend: async (orderId, rating, comment) => {
+    await reviewsApi.createForOrder(orderId, rating, comment);
+    set((state) => ({
+      orders: state.orders.map((o) =>
+        o.id === orderId ? { ...o, rating, feedbackText: comment.trim() } : o,
+      ),
+    }));
+    reviewsApi
+      .getStats()
+      .then((stats) => set({ reviewStats: stats }))
+      .catch(() => undefined);
+  },
 
   signIn: (email, roleOverride) => {
     const clean = email.trim().toLowerCase();
@@ -123,7 +471,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
       };
     }),
 
-  signOut: () => set({ session: null }),
+  signOut: () => {
+    if (get().session?.isAuthenticated) {
+      void authApi.signOut().catch(() => undefined);
+    }
+    set({ session: null });
+  },
 
   updateAccountRole: (accountId, role) =>
     set((state) => {

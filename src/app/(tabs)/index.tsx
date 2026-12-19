@@ -1,7 +1,8 @@
-import { Feather } from "@expo/vector-icons";
-import { useMemo, useState } from "react";
+import { Feather, Ionicons } from "@expo/vector-icons";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Modal,
   Pressable,
@@ -31,6 +32,7 @@ import { AdminView } from "@/features/views/AdminView";
 import { CustomPlateView, PlateEntry } from "@/features/views/CustomPlateView";
 import { DriverView } from "@/features/views/DriverView";
 import { EmployeeView } from "@/features/views/EmployeeView";
+import { getApiErrorMessage } from "@/services/api/errors";
 
 const PREVIEW =
   "https://app-c6yk4k4xzt7a55776pkrtkmtjql5wv5fv5v3x42nikgmbg7oo66a.makeproxy-c.figma.site";
@@ -210,13 +212,24 @@ export default function Storefront() {
     cardLayout,
     products,
     orders,
+    apiStatus,
+    bootstrapBackend,
     signIn,
+    signInWithBackend,
+    signInWithGoogleBackend,
+    signUpWithBackend,
     switchRole,
     signOut,
     placeOrder,
+    submitCheckoutToBackend,
     requestOrderReship,
     submitOrderFeedback,
+    submitReviewToBackend,
   } = useAppStore();
+
+  useEffect(() => {
+    void bootstrapBackend();
+  }, [bootstrapBackend]);
 
   const [lang, setLang] = useState<Lang>("en");
   const [tab, setTab] = useState<Tab>("home");
@@ -241,6 +254,11 @@ export default function Storefront() {
   const [authMode, setAuthMode] = useState<"signIn" | "signUp">("signIn");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
+  const [isSubmittingGoogle, setIsSubmittingGoogle] = useState(false);
+  const googleLoading = isSubmittingGoogle && !session?.isAuthenticated;
 
   // Client feedback flying template state
   const [feedbackOrder, setFeedbackOrder] = useState<Order | null>(null);
@@ -273,15 +291,22 @@ export default function Storefront() {
   const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const finderProduct =
-    answers[1] === 0
+    (answers[1] === 0
       ? products[0]
       : answers[1] === 1
         ? products[1]
         : answers[1] === 2
           ? products[5]
-          : products[8];
-  const chosenWeight = WEIGHTS[weight] ?? WEIGHTS[0];
-  const chosenPrice = selected ? (selected.pricesBySize[weight] ?? selected.pricesBySize[0] ?? 0) : 0;
+          : products[8]) ?? products[0];
+  const activeVariants = selected?.variants && selected.variants.length > 0 ? selected.variants : null;
+  const chosenWeight = activeVariants
+    ? (activeVariants[weight]?.size ?? activeVariants[0]?.size ?? WEIGHTS[0])
+    : (WEIGHTS[weight] ?? WEIGHTS[0]);
+  const chosenPrice = activeVariants
+    ? (activeVariants[weight]?.price ?? activeVariants[0]?.price ?? 0)
+    : selected
+      ? (selected.pricesBySize[weight] ?? selected.pricesBySize[0] ?? 0)
+      : 0;
 
   const extraTab =
     session?.role === "admin"
@@ -305,7 +330,12 @@ export default function Storefront() {
   };
   const addToCart = (product = selected) => {
     if (!product) return;
-    const price = product.pricesBySize[weight] ?? product.pricesBySize[0] ?? 0;
+    const pVariants = product.variants && product.variants.length > 0 ? product.variants : null;
+    const selectedVariant = pVariants ? (pVariants[weight] ?? pVariants[0]) : undefined;
+    const price = selectedVariant
+      ? selectedVariant.price
+      : (product.pricesBySize[weight] ?? product.pricesBySize[0] ?? 0);
+    const labelWeight = selectedVariant ? selectedVariant.size : chosenWeight;
     const itemKey = `${product.id}:${weight}:${syrup}`;
     setCart((current) => {
       const existing = current.find(
@@ -322,8 +352,9 @@ export default function Storefront() {
         {
           id: `${itemKey}-${Date.now()}`,
           product,
+          variantId: selectedVariant?.id,
           weightIndex: weight,
-          weight: chosenWeight,
+          weight: labelWeight,
           syrup,
           price,
           quantity: 1,
@@ -361,17 +392,82 @@ export default function Storefront() {
     navigate("cart");
   };
 
-  const handleSignIn = (targetEmail: string) => {
+  const navigateByRole = (role: UserRole) => {
+    if (role === "admin") navigate("admin");
+    else if (role === "employee" && roleAccess.employee.enabled) navigate("employee");
+    else if (role === "accountant" && roleAccess.accountant.enabled) navigate("accountant");
+    else if (role === "driver" && roleAccess.driver.enabled) navigate("driver");
+  };
+
+  const handleBackendAuth = async () => {
+    if (isSubmittingAuth) return;
+    setAuthError(null);
+    setAuthNotice(null);
+    if (!email.trim() || !password) {
+      setAuthError(
+        lang === "en"
+          ? "Please enter both email and password."
+          : "Bitte E-Mail und Passwort eingeben.",
+      );
+      return;
+    }
+    setIsSubmittingAuth(true);
+    try {
+      if (authMode === "signIn") {
+        const role = await signInWithBackend(email, password);
+        navigateByRole(role);
+      } else {
+        const result = await signUpWithBackend(email, password);
+        if (result.needsEmailConfirmation) {
+          setAuthNotice(
+            lang === "en"
+              ? "Account created! Please check your email to confirm before signing in."
+              : "Konto erstellt! Bitte bestätige deine E-Mail-Adresse.",
+          );
+          setAuthMode("signIn");
+        } else if (result.role) {
+          navigateByRole(result.role);
+        }
+      }
+    } catch (error) {
+      setAuthError(getApiErrorMessage(error));
+    } finally {
+      setIsSubmittingAuth(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (isSubmittingGoogle || isSubmittingAuth) return;
+    setAuthError(null);
+    setAuthNotice(null);
+    setIsSubmittingGoogle(true);
+    try {
+      const result = await signInWithGoogleBackend();
+      if (result.redirected) {
+        return;
+      }
+      if (result.cancelled) {
+        return;
+      }
+      if (result.role) {
+        navigateByRole(result.role);
+      }
+    } catch (error) {
+      setAuthError(getApiErrorMessage(error));
+    } finally {
+      setIsSubmittingGoogle(false);
+    }
+  };
+
+  const handleDemoSignIn = (targetEmail: string) => {
     if (!targetEmail.trim()) return;
+    setAuthError(null);
+    setAuthNotice(null);
     signIn(targetEmail);
     const matched = FAKE_AUTH_USERS.find(
       (u) => u.email.toLowerCase() === targetEmail.trim().toLowerCase(),
     );
-    if (matched?.role === "admin") navigate("admin");
-    else if (matched?.role === "employee" && roleAccess.employee.enabled) navigate("employee");
-    else if (matched?.role === "accountant" && roleAccess.accountant.enabled)
-      navigate("accountant");
-    else if (matched?.role === "driver" && roleAccess.driver.enabled) navigate("driver");
+    if (matched) navigateByRole(matched.role);
   };
 
   const button = (label: string, action: () => void, filled = false, style?: object) => (
@@ -386,7 +482,10 @@ export default function Storefront() {
   );
   const title = (text: string) => <Text style={styles.heading}>{text}</Text>;
   const eyebrow = (text: string) => <Text style={styles.eyebrow}>{text}</Text>;
-  const imageSource = (file: string) => ({ uri: `${PREVIEW}/assets/products/${file}` });
+  const imageSource = (file: string) =>
+    file.startsWith("http://") || file.startsWith("https://")
+      ? { uri: file }
+      : { uri: `${PREVIEW}/assets/products/${file}` };
 
   const renderCard = (p: Product, horizontal: boolean) => (
     <View key={p.id} style={[styles.productCard, horizontal && styles.productCardHorizontal]}>
@@ -824,21 +923,67 @@ export default function Storefront() {
             secureTextEntry
             style={styles.input}
           />
-          {button(
-            authMode === "signIn" ? tx.signIn : tx.signUp,
-            () => handleSignIn(email),
-            true,
-            styles.authSubmitButton,
-          )}
+          {authError ? (
+            <Text style={{ color: "#9B1C1C", fontSize: 13, marginBottom: 8 }}>{authError}</Text>
+          ) : null}
+          {authNotice ? (
+            <Text style={{ color: "#1F5E3B", fontSize: 13, marginBottom: 8 }}>{authNotice}</Text>
+          ) : null}
           <Pressable
-            onPress={() => setAuthMode((m) => (m === "signIn" ? "signUp" : "signIn"))}
+            disabled={isSubmittingAuth || isSubmittingGoogle}
+            onPress={() => {
+              void handleBackendAuth();
+            }}
+            style={[styles.button, styles.filledButton, styles.authSubmitButton]}
+          >
+            {isSubmittingAuth ? (
+              <ActivityIndicator size="small" color={C.white} />
+            ) : (
+              <Text style={[styles.buttonText, styles.filledButtonText]}>
+                {authMode === "signIn" ? tx.signIn : tx.signUp}
+              </Text>
+            )}
+          </Pressable>
+
+          <View style={styles.authDividerRow}>
+            <View style={styles.authDividerLine} />
+            <Text style={styles.authDividerText}>{lang === "en" ? "OR" : "ODER"}</Text>
+            <View style={styles.authDividerLine} />
+          </View>
+
+          <Pressable
+            disabled={googleLoading || isSubmittingAuth}
+            onPress={() => {
+              void handleGoogleSignIn();
+            }}
+            style={[styles.button, styles.googleButton, styles.authSubmitButton]}
+          >
+            {googleLoading ? (
+              <ActivityIndicator size="small" color={C.brown} />
+            ) : (
+              <View style={styles.googleButtonInner}>
+                <Ionicons name="logo-google" size={18} color="#DB4437" />
+                <Text style={styles.googleButtonText}>
+                  {lang === "en" ? "Continue with Google" : "Mit Google anmelden"}
+                </Text>
+              </View>
+            )}
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setAuthError(null);
+              setAuthNotice(null);
+              setAuthMode((m) => (m === "signIn" ? "signUp" : "signIn"));
+            }}
             style={styles.authSwitchWrap}
           >
             <Text style={styles.linkText}>{authMode === "signIn" ? tx.signUp : tx.signIn}</Text>
           </Pressable>
 
           <View style={styles.quickTestBox}>
-            <Text style={styles.quickTestLabel}>Quick Test Login (Fake Auth)</Text>
+            <Text style={styles.quickTestLabel}>
+              Quick Test Login (Local Demo) · API: {apiStatus.toUpperCase()}
+            </Text>
             <View style={styles.quickTestRow}>
               {FAKE_AUTH_USERS.map((u) => (
                 <Pressable
@@ -846,7 +991,7 @@ export default function Storefront() {
                   onPress={() => {
                     setEmail(u.email);
                     setPassword(u.password);
-                    handleSignIn(u.email);
+                    handleDemoSignIn(u.email);
                   }}
                   style={styles.quickTestChip}
                 >
@@ -1028,6 +1173,47 @@ export default function Storefront() {
                 }));
                 const snapshotTotal = checkedTotal;
                 const remaining = cart.filter((c) => uncheckedCartIds.includes(c.id));
+                const allBackendItems =
+                  checkedCartItems.length > 0 &&
+                  checkedCartItems.every(
+                    (c) => !c.isCustomPlate && c.product.isFromBackend && Boolean(c.variantId),
+                  );
+
+                if (allBackendItems) {
+                  void submitCheckoutToBackend({
+                    customerName,
+                    phone,
+                    district,
+                    villageDescription,
+                    paymentMethod,
+                    items: checkedCartItems.map((c) => ({
+                      productId: c.product.id,
+                      variantId: c.variantId!,
+                      quantity: c.quantity,
+                      syrup: c.syrup,
+                    })),
+                  })
+                    .then((createdOrder) => {
+                      setConfirmed(
+                        createdOrder.orderNumber
+                          ? `#${createdOrder.orderNumber}`
+                          : createdOrder.id,
+                      );
+                      setCart(remaining);
+                      setOrderConfirmPopupOpen(false);
+                    })
+                    .catch((error) => {
+                      Alert.alert(
+                        lang === "en" ? "Order failed" : "Bestellung fehlgeschlagen",
+                        getApiErrorMessage(error),
+                      );
+                    })
+                    .finally(() => {
+                      setIsConfirmingOrder(false);
+                    });
+                  return;
+                }
+
                 setTimeout(() => {
                   const newId = placeOrder({
                     customerName,
@@ -1328,11 +1514,27 @@ export default function Storefront() {
               onPress={() => {
                 if (!feedbackOrder || isSubmittingFeedback) return;
                 setIsSubmittingFeedback(true);
-                const targetId = feedbackOrder.id;
+                const targetOrder = feedbackOrder;
                 const ratingVal = feedbackRating;
                 const textVal = feedbackText;
+                if (targetOrder.isFromBackend && session?.isAuthenticated) {
+                  void submitReviewToBackend(targetOrder.id, ratingVal, textVal)
+                    .then(() => {
+                      setFeedbackOrder(null);
+                    })
+                    .catch((error) => {
+                      Alert.alert(
+                        lang === "en" ? "Feedback failed" : "Feedback fehlgeschlagen",
+                        getApiErrorMessage(error),
+                      );
+                    })
+                    .finally(() => {
+                      setIsSubmittingFeedback(false);
+                    });
+                  return;
+                }
                 setTimeout(() => {
-                  submitOrderFeedback(targetId, ratingVal, textVal);
+                  submitOrderFeedback(targetOrder.id, ratingVal, textVal);
                   setIsSubmittingFeedback(false);
                   setFeedbackOrder(null);
                 }, 1000);
@@ -1379,16 +1581,29 @@ export default function Storefront() {
                       {lang === "en" ? selected.description : selected.descriptionDe}
                     </Text>
                     <Text style={styles.fieldLabel}>{tx.weight}</Text>
-                    {WEIGHTS.map((w, i) => (
-                      <Pressable
-                        key={w}
-                        onPress={() => setWeight(i)}
-                        style={[styles.selectOption, i === weight && styles.selectOptionActive]}
-                      >
-                        <Text style={styles.productName}>{w}</Text>
-                        <Text style={styles.price}>{money(selected.pricesBySize[i] ?? 0)}</Text>
-                      </Pressable>
-                    ))}
+                    {activeVariants
+                      ? activeVariants.map((variant, i) => (
+                          <Pressable
+                            key={variant.id}
+                            onPress={() => setWeight(i)}
+                            style={[styles.selectOption, i === weight && styles.selectOptionActive]}
+                          >
+                            <Text style={styles.productName}>{variant.size}</Text>
+                            <Text style={styles.price}>{money(variant.price)}</Text>
+                          </Pressable>
+                        ))
+                      : WEIGHTS.map((w, i) => (
+                          <Pressable
+                            key={w}
+                            onPress={() => setWeight(i)}
+                            style={[styles.selectOption, i === weight && styles.selectOptionActive]}
+                          >
+                            <Text style={styles.productName}>{w}</Text>
+                            <Text style={styles.price}>
+                              {money(selected.pricesBySize[i] ?? 0)}
+                            </Text>
+                          </Pressable>
+                        ))}
                     <Text style={styles.fieldLabel}>{tx.syrup}</Text>
                     {syrupOptions.map(([id, defaultLabel]) => {
                       const label =
@@ -1979,4 +2194,38 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   selectOptionActive: { borderColor: C.gold, borderWidth: 2 },
+  authDividerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginVertical: 4,
+  },
+  authDividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: C.sand,
+  },
+  authDividerText: {
+    fontSize: 11,
+    fontWeight: "600",
+    letterSpacing: 1,
+    color: C.brown,
+    opacity: 0.55,
+  },
+  googleButton: {
+    backgroundColor: C.white,
+    borderColor: C.sand,
+    borderWidth: 1,
+  },
+  googleButtonInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  googleButtonText: {
+    color: C.brown,
+    fontSize: 14,
+    fontWeight: "600",
+  },
 });
