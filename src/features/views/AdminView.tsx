@@ -2,6 +2,7 @@ import { Feather } from "@expo/vector-icons";
 import { useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Modal,
   Pressable,
@@ -14,24 +15,14 @@ import { ActionButton } from "@/components/ui/ActionButton";
 import { DEFAULT_WEIGHT_PRICES, WEIGHTS } from "@/features/store/seed-data";
 import { AccountUser, Category, Lang, Product, UserRole } from "@/features/store/types";
 import { useAppStore } from "@/features/store/use-app-store";
+import { getApiErrorMessage } from "@/services/api/errors";
+import { getProductImageSource } from "@/services/api/mappers";
 
 type AdminSection = "hub" | "sales" | "roles" | "layout" | "catalog" | "feedback";
 type SalesPeriod = "weekly" | "monthly" | "yearly";
 
-const PREVIEW =
-  "https://app-c6yk4k4xzt7a55776pkrtkmtjql5wv5fv5v3x42nikgmbg7oo66a.makeproxy-c.figma.site";
 const SIZE_SHORT_LABELS = ["½ oz", "1 oz", "0.5 kg", "1.0 kg", "1.5 kg"];
 const CATEGORIES: Category[] = ["hot", "room", "cold", "baklava", "maamoul", "cakes", "custom"];
-const IMAGE_PRESETS = [
-  "kunafa.jpg",
-  "baklava.jpg",
-  "mabroumeh.jpg",
-  "cashew.jpg",
-  "barazek.jpg",
-  "date-maamoul.jpg",
-  "pistachio-cake.jpg",
-  "chocolate-cake.jpg",
-];
 const DAY_MS = 86_400_000;
 const money = (price: number) => `€ ${price.toFixed(2)}`;
 
@@ -67,7 +58,7 @@ export function AdminView({ lang }: { lang: Lang }) {
   const [newNameDe, setNewNameDe] = useState("");
   const [newDescEn, setNewDescEn] = useState("");
   const [newCategory, setNewCategory] = useState<Category>("baklava");
-  const [newImage, setNewImage] = useState("baklava.jpg");
+  const [newImage, setNewImage] = useState("");
   const [newVegan, setNewVegan] = useState(true);
   const [newPrice, setNewPrice] = useState("4.5");
 
@@ -605,19 +596,13 @@ export function AdminView({ lang }: { lang: Lang }) {
                 )}
               </View>
 
-              <Text style={styles.fieldLabel}>Image File / Preset</Text>
+              <Text style={styles.fieldLabel}>Image URL (Supabase)</Text>
               <TextInput
                 value={editingProduct.image}
                 onChangeText={(image) => updateProduct(editingProduct.id, { image })}
+                placeholder="https://..."
                 style={styles.descInput}
               />
-              <View style={styles.wrap}>
-                {IMAGE_PRESETS.map((img) =>
-                  renderToggle(img.replace(".jpg", ""), editingProduct.image === img, () =>
-                    updateProduct(editingProduct.id, { image: img }),
-                  ),
-                )}
-              </View>
 
               <Text style={styles.fieldLabel}>
                 {lang === "en" ? "Description (EN)" : "Beschreibung (DE)"}
@@ -675,15 +660,23 @@ export function AdminView({ lang }: { lang: Lang }) {
           ) : (
             products.map((p) => (
               <View key={p.id} style={styles.productRowButton}>
-                <Image
-                  source={{ uri: `${PREVIEW}/assets/products/${p.image}` }}
-                  style={styles.adminImage}
-                />
+                {getProductImageSource(p.image) ? (
+                  <Image source={getProductImageSource(p.image)!} style={styles.adminImage} />
+                ) : (
+                  <View
+                    style={[
+                      styles.adminImage,
+                      { backgroundColor: "#F3ECE0", alignItems: "center", justifyContent: "center" },
+                    ]}
+                  >
+                    <Feather name="image" size={18} color="#B88A3E" />
+                  </View>
+                )}
                 <View style={styles.adminMeta}>
                   <Text style={styles.itemName}>{lang === "en" ? p.name : p.de}</Text>
                   <Text style={styles.bodySmall}>
-                    {p.category.toUpperCase()} · {p.vegan ? "Vegan" : "Classic"} ·{" "}
-                    {money(p.pricesBySize[0] ?? 0)}
+                    {(p.categoryNameEn || p.category).toUpperCase()} ·{" "}
+                    {p.vegan ? "Vegan" : "Classic"} · {money(p.pricesBySize[0] ?? 0)}
                   </Text>
                 </View>
                 <View style={styles.reorderCols}>
@@ -840,6 +833,13 @@ export function AdminView({ lang }: { lang: Lang }) {
               keyboardType="decimal-pad"
               style={styles.modalInput}
             />
+            <TextInput
+              placeholder="Image URL (https://...)"
+              value={newImage}
+              onChangeText={setNewImage}
+              autoCapitalize="none"
+              style={styles.modalInput}
+            />
             <View style={styles.wrap}>
               {CATEGORIES.map((cat) =>
                 renderToggle(cat, newCategory === cat, () => setNewCategory(cat)),
@@ -848,9 +848,6 @@ export function AdminView({ lang }: { lang: Lang }) {
             <View style={styles.wrap}>
               {renderToggle(newVegan ? "Vegan: Yes" : "Vegan: No", newVegan, () =>
                 setNewVegan((v) => !v),
-              )}
-              {IMAGE_PRESETS.slice(0, 4).map((img) =>
-                renderToggle(img.replace(".jpg", ""), newImage === img, () => setNewImage(img)),
               )}
             </View>
             <ActionButton
@@ -933,11 +930,19 @@ export function AdminView({ lang }: { lang: Lang }) {
                     setIsSavingRole(true);
                     const id = roleModalAccount.id;
                     const nextRole = selectedRole;
-                    setTimeout(() => {
-                      updateAccountRole(id, nextRole);
-                      setIsSavingRole(false);
-                      setRoleModalAccount(null);
-                    }, 1000);
+                    void Promise.resolve(updateAccountRole(id, nextRole))
+                      .then(() => {
+                        setRoleModalAccount(null);
+                      })
+                      .catch((error) => {
+                        Alert.alert(
+                          lang === "en" ? "Role update failed" : "Rollenänderung fehlgeschlagen",
+                          getApiErrorMessage(error),
+                        );
+                      })
+                      .finally(() => {
+                        setIsSavingRole(false);
+                      });
                   }}
                   style={styles.modalSubmitButton}
                 >
@@ -1009,11 +1014,19 @@ export function AdminView({ lang }: { lang: Lang }) {
                     setIsSavingInfo(true);
                     const id = editModalAccount.id;
                     const patch = { name: editName, email: editEmail, phone: editPhone };
-                    setTimeout(() => {
-                      updateAccountInfo(id, patch);
-                      setIsSavingInfo(false);
-                      setEditModalAccount(null);
-                    }, 1000);
+                    void Promise.resolve(updateAccountInfo(id, patch))
+                      .then(() => {
+                        setEditModalAccount(null);
+                      })
+                      .catch((error) => {
+                        Alert.alert(
+                          lang === "en" ? "Update failed" : "Aktualisierung fehlgeschlagen",
+                          getApiErrorMessage(error),
+                        );
+                      })
+                      .finally(() => {
+                        setIsSavingInfo(false);
+                      });
                   }}
                   style={styles.modalSubmitButton}
                 >

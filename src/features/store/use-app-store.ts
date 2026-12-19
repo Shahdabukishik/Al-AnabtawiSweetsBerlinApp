@@ -12,20 +12,15 @@ import {
 } from "@/services/api/endpoints";
 import { getApiErrorMessage } from "@/services/api/errors";
 import {
+  compareProductsByNameAndDescription,
   mapBackendAccount,
   mapBackendOrder,
   mapBackendProduct,
   mapBackendRole,
+  mapFrontendRole,
   mapSyrupToBackend,
 } from "@/services/api/mappers";
-import {
-  FAKE_AUTH_USERS,
-  INITIAL_ACCOUNTS,
-  INITIAL_DRIVERS,
-  INITIAL_ORDERS,
-  INITIAL_PRODUCTS,
-  INITIAL_ROLE_ACCESS,
-} from "./seed-data";
+import { INITIAL_ROLE_ACCESS } from "./seed-data";
 import {
   AccountUser,
   CardLayout,
@@ -97,14 +92,12 @@ type AppStore = {
   submitCheckoutToBackend: (input: CheckoutBackendInput) => Promise<Order>;
   submitReviewToBackend: (orderId: string, rating: number, comment: string) => Promise<void>;
 
-  signIn: (email: string, roleOverride?: UserRole) => void;
-  switchRole: (role: UserRole) => void;
   signOut: () => void;
-  updateAccountRole: (accountId: string, role: UserRole) => void;
+  updateAccountRole: (accountId: string, role: UserRole) => Promise<void> | void;
   updateAccountInfo: (
     accountId: string,
     patch: { name?: string; email?: string; phone?: string },
-  ) => void;
+  ) => Promise<void> | void;
   updateEmployeeAccess: (patch: Partial<RoleAccessConfig["employee"]>) => void;
   updateAccountantAccess: (patch: Partial<RoleAccessConfig["accountant"]>) => void;
   setCardLayout: (layout: CardLayout) => void;
@@ -129,18 +122,31 @@ export function getBestDriverForDistrict(drivers: Driver[], district: string): D
   return [...pool].sort((a, b) => b.rating - a.rating)[0];
 }
 
+function accountsToDrivers(accounts: AccountUser[]): Driver[] {
+  return accounts
+    .filter((a) => a.role === "driver")
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      phone: a.phone || "—",
+      bestDistricts: [],
+      vehicle: "Delivery Vehicle",
+      rating: 5,
+    }));
+}
+
 let authListenerAttached = false;
 let linkingListenerAttached = false;
 
 export const useAppStore = create<AppStore>((set, get) => ({
   session: null,
-  accounts: INITIAL_ACCOUNTS,
+  accounts: [],
   categories: [],
   roleAccess: INITIAL_ROLE_ACCESS,
   cardLayout: "grid",
-  products: INITIAL_PRODUCTS,
-  orders: INITIAL_ORDERS,
-  drivers: INITIAL_DRIVERS,
+  products: [],
+  orders: [],
+  drivers: [],
   apiStatus: "idle",
   apiError: null,
   reviewStats: null,
@@ -175,7 +181,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
         if (role === "admin") {
           try {
             const usersRes = await usersApi.list();
-            set({ accounts: usersRes.data.map(mapBackendAccount) });
+            const mappedAccounts = usersRes.data.map(mapBackendAccount);
+            set({ accounts: mappedAccounts, drivers: accountsToDrivers(mappedAccounts) });
           } catch {
             // Leave existing accounts list if forbidden or offline
           }
@@ -229,12 +236,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
     ]);
     const featuredIds = new Set(featured.map((f) => f.id));
     const fallbackShowHome = featuredIds.size === 0;
-    const mappedProducts = productPage.data.map((p) =>
-      mapBackendProduct(p, featuredIds, fallbackShowHome),
-    );
+    const mappedProducts = productPage.data
+      .map((p) => mapBackendProduct(p, featuredIds, fallbackShowHome))
+      .sort(compareProductsByNameAndDescription);
     set({
-      categories,
-      ...(mappedProducts.length > 0 ? { products: mappedProducts } : {}),
+      categories: [...categories].sort((a, b) => a.sortOrder - b.sortOrder),
+      products: mappedProducts,
     });
   },
 
@@ -285,7 +292,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (role === "admin") {
       usersApi
         .list()
-        .then((res) => set({ accounts: res.data.map(mapBackendAccount) }))
+        .then((res) => {
+          const mappedAccounts = res.data.map(mapBackendAccount);
+          set({ accounts: mappedAccounts, drivers: accountsToDrivers(mappedAccounts) });
+        })
         .catch(() => undefined);
     }
     return role;
@@ -316,7 +326,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (role === "admin") {
       usersApi
         .list()
-        .then((res) => set({ accounts: res.data.map(mapBackendAccount) }))
+        .then((res) => {
+          const mappedAccounts = res.data.map(mapBackendAccount);
+          set({ accounts: mappedAccounts, drivers: accountsToDrivers(mappedAccounts) });
+        })
         .catch(() => undefined);
     }
     return { cancelled: false, redirected: false, role };
@@ -345,7 +358,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (role === "admin") {
       usersApi
         .list()
-        .then((res) => set({ accounts: res.data.map(mapBackendAccount) }))
+        .then((res) => {
+          const mappedAccounts = res.data.map(mapBackendAccount);
+          set({ accounts: mappedAccounts, drivers: accountsToDrivers(mappedAccounts) });
+        })
         .catch(() => undefined);
     }
     return role;
@@ -430,74 +446,73 @@ export const useAppStore = create<AppStore>((set, get) => ({
       .catch(() => undefined);
   },
 
-  signIn: (email, roleOverride) => {
-    const clean = email.trim().toLowerCase();
-    if (!clean) return;
-    const existing = get().accounts.find((a) => a.email.toLowerCase() === clean);
-    const matched = FAKE_AUTH_USERS.find((u) => u.email.toLowerCase() === clean);
-    const role: UserRole = roleOverride ?? existing?.role ?? matched?.role ?? "client";
-    const name = existing?.name ?? matched?.name ?? email.trim().split("@")[0] ?? "Guest";
-    const driverId =
-      role === "driver" ? (existing?.driverId ?? matched?.driverId ?? "drv-1") : undefined;
-
-    if (!existing) {
-      const newAccount: AccountUser = {
-        id: `acc-${Date.now()}`,
-        name,
-        email: email.trim(),
-        phone: "+49 170 0000 0000",
-        role,
-        driverId,
-      };
-      set((state) => ({
-        accounts: [newAccount, ...state.accounts],
-        session: { email: email.trim(), name, role, driverId },
-      }));
-      return;
-    }
-
-    set({ session: { email: existing.email, name, role, driverId } });
-  },
-
-  switchRole: (role) =>
-    set((state) => {
-      if (!state.session) return state;
-      return {
-        session: {
-          ...state.session,
-          role,
-          driverId: role === "driver" ? (state.session.driverId ?? "drv-1") : undefined,
-        },
-      };
-    }),
-
   signOut: () => {
     if (get().session?.isAuthenticated) {
       void authApi.signOut().catch(() => undefined);
     }
-    set({ session: null });
+    set({ session: null, orders: [], accounts: [], drivers: [] });
   },
 
-  updateAccountRole: (accountId, role) =>
-    set((state) => {
-      const target = state.accounts.find((a) => a.id === accountId);
-      const driverId = role === "driver" ? (target?.driverId ?? "drv-1") : undefined;
-      const nextAccounts = state.accounts.map((a) =>
-        a.id === accountId ? { ...a, role, driverId } : a,
-      );
-      const isCurrentUser =
-        target && state.session?.email.toLowerCase() === target.email.toLowerCase();
-      return {
-        accounts: nextAccounts,
-        session:
-          isCurrentUser && state.session ? { ...state.session, role, driverId } : state.session,
-      };
-    }),
+  updateAccountRole: async (accountId, role) => {
+    const prev = get().accounts;
+    const target = prev.find((a) => a.id === accountId);
+    if (!target) return;
+    if (get().session?.role === "admin" && get().session?.isAuthenticated) {
+      try {
+        const updated = await usersApi.updateRole(accountId, mapFrontendRole(role));
+        const mapped = mapBackendAccount(updated);
+        set((state) => {
+          const nextAccounts = state.accounts.map((a) => (a.id === accountId ? mapped : a));
+          const nextDrivers: Driver[] = nextAccounts
+            .filter((a) => a.role === "driver")
+            .map((a) => ({
+              id: a.id,
+              name: a.name,
+              phone: a.phone || "—",
+              bestDistricts: [],
+              vehicle: "Delivery Vehicle",
+              rating: 5,
+            }));
+          return { accounts: nextAccounts, drivers: nextDrivers };
+        });
+      } catch (error) {
+        set({ apiError: getApiErrorMessage(error) });
+        throw error;
+      }
+      return;
+    }
+    set((state) => ({
+      accounts: state.accounts.map((a) => (a.id === accountId ? { ...a, role } : a)),
+    }));
+  },
 
-  updateAccountInfo: (accountId, patch) =>
-    set((state) => {
-      const target = state.accounts.find((a) => a.id === accountId);
-      const nextAccounts = state.accounts.map((a) =>
+  updateAccountInfo: async (accountId, patch) => {
+    if (get().session?.role === "admin" && get().session?.isAuthenticated) {
+      try {
+        const updated = await usersApi.updateByAdmin(accountId, {
+          ...(patch.name !== undefined ? { fullName: patch.name.trim() } : {}),
+          ...(patch.phone !== undefined ? { phone: patch.phone.trim() || null } : {}),
+        });
+        const mapped = mapBackendAccount(updated);
+        set((state) => ({
+          accounts: state.accounts.map((a) => (a.id === accountId ? mapped : a)),
+          session:
+            state.session?.id === accountId
+              ? {
+                  ...state.session,
+                  name: mapped.name,
+                  phone: mapped.phone,
+                }
+              : state.session,
+        }));
+      } catch (error) {
+        set({ apiError: getApiErrorMessage(error) });
+        throw error;
+      }
+      return;
+    }
+    set((state) => ({
+      accounts: state.accounts.map((a) =>
         a.id === accountId
           ? {
               ...a,
@@ -506,21 +521,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
               phone: patch.phone?.trim() || a.phone,
             }
           : a,
-      );
-      const isCurrentUser =
-        target && state.session?.email.toLowerCase() === target.email.toLowerCase();
-      return {
-        accounts: nextAccounts,
-        session:
-          isCurrentUser && state.session
-            ? {
-                ...state.session,
-                name: patch.name?.trim() || state.session.name,
-                email: patch.email?.trim() || state.session.email,
-              }
-            : state.session,
-      };
-    }),
+      ),
+    }));
+  },
 
   updateEmployeeAccess: (patch) =>
     set((state) => ({

@@ -15,10 +15,10 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomNavBar } from "@/components/layout/BottomNavBar";
 import { ActionButton } from "@/components/ui/ActionButton";
-import { DISTRICTS, FAKE_AUTH_USERS, WEIGHTS } from "@/features/store/seed-data";
+import { getApiErrorMessage } from "@/services/api/errors";
+import { DISTRICTS, WEIGHTS } from "@/features/store/seed-data";
 import {
   CartItem,
-  Category,
   Lang,
   Order,
   PaymentMethod,
@@ -32,10 +32,10 @@ import { AdminView } from "@/features/views/AdminView";
 import { CustomPlateView, PlateEntry } from "@/features/views/CustomPlateView";
 import { DriverView } from "@/features/views/DriverView";
 import { EmployeeView } from "@/features/views/EmployeeView";
-import { getApiErrorMessage } from "@/services/api/errors";
+import { getProductImageSource } from "@/services/api/mappers";
 
-const PREVIEW =
-  "https://app-c6yk4k4xzt7a55776pkrtkmtjql5wv5fv5v3x42nikgmbg7oo66a.makeproxy-c.figma.site";
+const ANABTAWI_LOGO = require("../../../assets/images/anabtawi-logo.png");
+const ANABTAWI_LOGO_LIGHT = require("../../../assets/images/anabtawi-logo-light.png");
 
 const translations = {
   en: {
@@ -170,16 +170,6 @@ const translations = {
   },
 } as const;
 
-const categoryOrder: ("all" | Category)[] = [
-  "all",
-  "hot",
-  "room",
-  "cold",
-  "baklava",
-  "maamoul",
-  "cakes",
-  "custom",
-];
 const syrupOptions = [
   ["light", "Light Syrup"],
   ["standard", "Standard Syrup"],
@@ -208,17 +198,18 @@ export default function Storefront() {
   const insets = useSafeAreaInsets();
   const {
     session,
+    categories,
     roleAccess,
     cardLayout,
     products,
     orders,
     apiStatus,
+    apiError,
     bootstrapBackend,
-    signIn,
+    refreshCatalog,
     signInWithBackend,
     signInWithGoogleBackend,
     signUpWithBackend,
-    switchRole,
     signOut,
     placeOrder,
     submitCheckoutToBackend,
@@ -233,7 +224,11 @@ export default function Storefront() {
 
   const [lang, setLang] = useState<Lang>("en");
   const [tab, setTab] = useState<Tab>("home");
-  const [filter, setFilter] = useState<"all" | Category>("all");
+  const [filter, setFilter] = useState<string>("all");
+  const [menuSearch, setMenuSearch] = useState("");
+  const [veganOnly, setVeganOnly] = useState(false);
+  const [menuSort, setMenuSort] = useState<"name" | "price_asc" | "price_desc">("name");
+  const [isRefreshingMenu, setIsRefreshingMenu] = useState(false);
   const [selected, setSelected] = useState<Product | null>(null);
   const [storyOpen, setStoryOpen] = useState(false);
   const [weight, setWeight] = useState(0);
@@ -266,7 +261,7 @@ export default function Storefront() {
   const [feedbackText, setFeedbackText] = useState("");
   const [isConfirmingOrder, setIsConfirmingOrder] = useState(false);
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
-  const [accountModal, setAccountModal] = useState<"none" | "info" | "role">("none");
+  const [accountModal, setAccountModal] = useState<"none" | "info">("none");
   const [uncheckedCartIds, setUncheckedCartIds] = useState<string[]>([]);
   const [orderConfirmPopupOpen, setOrderConfirmPopupOpen] = useState(false);
   const [reshipOrder, setReshipOrder] = useState<Order | null>(null);
@@ -279,13 +274,62 @@ export default function Storefront() {
     () => products.filter((p) => p.available && p.showOnHome),
     [products],
   );
-  const visibleProducts = useMemo(
-    () =>
-      products.filter(
-        (p) => p.available && p.showOnMenu && (filter === "all" || p.category === filter),
-      ),
-    [products, filter],
-  );
+  const visibleProducts = useMemo(() => {
+    const q = menuSearch.trim().toLowerCase();
+    const filtered = products.filter((p) => {
+      if (!p.available || !p.showOnMenu) return false;
+      if (filter !== "all" && p.categoryId !== filter && p.category !== filter) return false;
+      if (veganOnly && !p.vegan) return false;
+      if (q) {
+        const haystack = [
+          p.name,
+          p.de,
+          p.description,
+          p.descriptionDe,
+          p.categoryNameEn ?? "",
+          p.categoryNameDe ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      const aPrice = a.pricesBySize[0] ?? 0;
+      const bPrice = b.pricesBySize[0] ?? 0;
+      if (menuSort === "price_asc") return aPrice - bPrice;
+      if (menuSort === "price_desc") return bPrice - aPrice;
+      const nameCmp = (lang === "en" ? a.name : a.de)
+        .trim()
+        .localeCompare((lang === "en" ? b.name : b.de).trim(), undefined, { sensitivity: "base" });
+      if (nameCmp !== 0) return nameCmp;
+      return (lang === "en" ? a.description : a.descriptionDe)
+        .trim()
+        .localeCompare((lang === "en" ? b.description : b.descriptionDe).trim(), undefined, {
+          sensitivity: "base",
+        });
+    });
+  }, [products, filter, veganOnly, menuSearch, menuSort, lang]);
+
+  const groupedMenuSections = useMemo(() => {
+    if (filter !== "all" || menuSearch.trim().length > 0) return null;
+    const map = new Map<string, { id: string; title: string; items: Product[] }>();
+    for (const p of visibleProducts) {
+      const key = p.categoryId ?? p.category;
+      const label =
+        lang === "en"
+          ? (p.categoryNameEn ?? p.category)
+          : (p.categoryNameDe ?? p.categoryNameEn ?? p.category);
+      const existing = map.get(key);
+      if (existing) {
+        existing.items.push(p);
+      } else {
+        map.set(key, { id: key, title: label, items: [p] });
+      }
+    }
+    return Array.from(map.values());
+  }, [filter, menuSearch, visibleProducts, lang]);
   const checkedCartItems = cart.filter((item) => !uncheckedCartIds.includes(item.id));
   const checkedTotal = checkedCartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -459,17 +503,6 @@ export default function Storefront() {
     }
   };
 
-  const handleDemoSignIn = (targetEmail: string) => {
-    if (!targetEmail.trim()) return;
-    setAuthError(null);
-    setAuthNotice(null);
-    signIn(targetEmail);
-    const matched = FAKE_AUTH_USERS.find(
-      (u) => u.email.toLowerCase() === targetEmail.trim().toLowerCase(),
-    );
-    if (matched) navigateByRole(matched.role);
-  };
-
   const button = (label: string, action: () => void, filled = false, style?: object) => (
     <ActionButton
       onPress={action}
@@ -482,40 +515,105 @@ export default function Storefront() {
   );
   const title = (text: string) => <Text style={styles.heading}>{text}</Text>;
   const eyebrow = (text: string) => <Text style={styles.eyebrow}>{text}</Text>;
-  const imageSource = (file: string) =>
-    file.startsWith("http://") || file.startsWith("https://")
-      ? { uri: file }
-      : { uri: `${PREVIEW}/assets/products/${file}` };
+  const imageSource = (file: string) => getProductImageSource(file);
+  const heroImageUri = useMemo(() => {
+    const withImage = products.filter((p) => getProductImageSource(p.image) !== null);
+    const kunafa = withImage.find((p) => p.name.toLowerCase().includes("kunafa"));
+    return (kunafa ?? withImage[0])?.image ?? null;
+  }, [products]);
 
-  const renderCard = (p: Product, horizontal: boolean) => (
-    <View key={p.id} style={[styles.productCard, horizontal && styles.productCardHorizontal]}>
-      <Image source={imageSource(p.image)} style={styles.productImage} resizeMode="cover" />
-      <View style={styles.productInfo}>
-        <Text style={styles.productName} numberOfLines={2}>
-          {lang === "en" ? p.name : p.de}
-        </Text>
-        <Text style={styles.bodySmall} numberOfLines={horizontal ? 2 : 3}>
-          {lang === "en" ? p.description : p.descriptionDe}
-        </Text>
-        <View style={styles.cardAddRow}>
-          <Text style={styles.price}>
-            {lang === "en" ? "from " : "ab "}
-            {money(p.pricesBySize[0] ?? 0)}
-          </Text>
-          <ActionButton
-            onPress={() => openProduct(p)}
-            delayMs={220}
-            spinnerColor={C.white}
-            style={styles.cardAddButton}
-          >
-            <Feather name="plus" size={18} color={C.white} />
-          </ActionButton>
+  const renderCard = (p: Product, horizontal: boolean) => {
+    const imgSrc = imageSource(p.image);
+    const categoryLabel =
+      lang === "en" ? (p.categoryNameEn ?? "") : (p.categoryNameDe ?? p.categoryNameEn ?? "");
+    const variantCount = p.variants?.length ?? 0;
+    return (
+      <Pressable
+        key={p.id}
+        onPress={() => openProduct(p)}
+        style={[styles.productCard, horizontal && styles.productCardHorizontal]}
+      >
+        <View style={styles.productImageWrap}>
+          {imgSrc ? (
+            <Image source={imgSrc} style={styles.productImage} resizeMode="cover" />
+          ) : (
+            <View style={[styles.productImage, styles.imagePlaceholder]}>
+              <Feather name="image" size={28} color={C.gold} />
+            </View>
+          )}
+          {p.vegan ? (
+            <View style={styles.veganBadge}>
+              <Text style={styles.veganBadgeText}>VEGAN</Text>
+            </View>
+          ) : null}
         </View>
-      </View>
-    </View>
-  );
+        <View style={styles.productInfo}>
+          {categoryLabel ? (
+            <Text style={styles.cardCategoryLabel} numberOfLines={1}>
+              {categoryLabel}
+            </Text>
+          ) : null}
+          <Text style={styles.productName} numberOfLines={2}>
+            {lang === "en" ? p.name : p.de}
+          </Text>
+          <Text style={styles.bodySmall} numberOfLines={horizontal ? 2 : 2}>
+            {lang === "en" ? p.description : p.descriptionDe}
+          </Text>
+          <View style={styles.cardAddRow}>
+            <View style={styles.priceCol}>
+              <Text style={styles.price}>
+                {lang === "en" ? "from " : "ab "}
+                {money(p.pricesBySize[0] ?? 0)}
+              </Text>
+              {variantCount > 0 ? (
+                <Text style={styles.sizeCountText}>
+                  {variantCount} {lang === "en" ? (variantCount === 1 ? "size" : "sizes") : variantCount === 1 ? "Größe" : "Größen"}
+                </Text>
+              ) : null}
+            </View>
+            <ActionButton
+              onPress={() => openProduct(p)}
+              delayMs={180}
+              spinnerColor={C.white}
+              style={styles.cardAddButton}
+            >
+              <Feather name="plus" size={18} color={C.white} />
+            </ActionButton>
+          </View>
+        </View>
+      </Pressable>
+    );
+  };
 
   const productCards = (items: Product[]) => {
+    if (items.length === 0) {
+      if (apiStatus === "loading" || apiStatus === "idle") {
+        return (
+          <View style={styles.cardBlock}>
+            <ActivityIndicator size="small" color={C.gold} />
+            <Text style={styles.bodySmall}>
+              {lang === "en" ? "Loading products..." : "Produkte werden geladen..."}
+            </Text>
+          </View>
+        );
+      }
+      return (
+        <View style={styles.cardBlock}>
+          <Text style={styles.bodySmall}>
+            {apiStatus === "offline"
+              ? apiError ||
+                (lang === "en"
+                  ? "Could not load products from server."
+                  : "Produkte konnten nicht geladen werden.")
+              : lang === "en"
+                ? "No products available yet."
+                : "Noch keine Produkte verfügbar."}
+          </Text>
+          {apiStatus === "offline" &&
+            button(lang === "en" ? "Retry" : "Erneut versuchen", () => void bootstrapBackend())}
+        </View>
+      );
+    }
     if (cardLayout === "horizontal") {
       return (
         <ScrollView
@@ -533,14 +631,19 @@ export default function Storefront() {
   const homeScreen = () => (
     <>
       <View style={styles.hero}>
-        <Image
-          source={imageSource("kunafa.jpg")}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
+        {heroImageUri ? (
+          <Image
+            source={{ uri: heroImageUri }}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
+        ) : null}
         <View style={styles.heroTint} />
         <View style={styles.heroContent}>
-          <Text style={styles.heroKicker}>حلويات العنبتاوي · Berlin</Text>
+          <View style={styles.heroBrandRow}>
+            <Image source={ANABTAWI_LOGO_LIGHT} style={styles.heroLogo} resizeMode="contain" />
+            <Text style={styles.heroKicker}>حلويات العنبتاوي · Berlin</Text>
+          </View>
           <Text style={styles.heroTitle}>{tx.hero}</Text>
           <Text style={styles.heroSub}>{tx.heroSub}</Text>
           {button(tx.explore, () => navigate("menu"), true)}
@@ -588,28 +691,152 @@ export default function Storefront() {
     </>
   );
 
+  const handleRefreshMenu = () => {
+    if (isRefreshingMenu) return;
+    setIsRefreshingMenu(true);
+    void refreshCatalog().finally(() => setIsRefreshingMenu(false));
+  };
+
+  const hasActiveMenuFilters = filter !== "all" || veganOnly || menuSearch.trim().length > 0;
+
   const menuScreen = () => (
     <View style={styles.section}>
-      {eyebrow("Oriental patisserie · Berlin")}
-      {title(tx.explore)}
+      <View style={styles.menuHeaderRow}>
+        <View style={styles.menuHeaderCopy}>
+          {eyebrow("Oriental patisserie · Berlin")}
+          {title(tx.explore)}
+        </View>
+        <Pressable
+          onPress={handleRefreshMenu}
+          disabled={isRefreshingMenu}
+          style={styles.menuRefreshBtn}
+        >
+          {isRefreshingMenu ? (
+            <ActivityIndicator size="small" color={C.brown} />
+          ) : (
+            <Feather name="refresh-cw" size={17} color={C.brown} />
+          )}
+        </Pressable>
+      </View>
+
+      <View style={styles.menuSearchBox}>
+        <Feather name="search" size={17} color={C.gold} />
+        <TextInput
+          placeholder={
+            lang === "en" ? "Search sweets, cakes, descriptions..." : "Suche nach Süßigkeiten..."
+          }
+          placeholderTextColor="#9C8773"
+          value={menuSearch}
+          onChangeText={setMenuSearch}
+          style={styles.menuSearchInput}
+        />
+        {menuSearch.length > 0 ? (
+          <Pressable onPress={() => setMenuSearch("")} style={styles.menuSearchClear}>
+            <Feather name="x" size={16} color={C.brown} />
+          </Pressable>
+        ) : null}
+      </View>
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.filters}
       >
-        {categoryOrder.map((cat) => (
+        <Pressable
+          key="all"
+          onPress={() => setFilter("all")}
+          style={[styles.filterChip, filter === "all" && styles.activeChip]}
+        >
+          <Text style={[styles.filterText, filter === "all" && styles.activeChipText]}>
+            {tx.all}
+          </Text>
+        </Pressable>
+        {categories.map((cat) => (
           <Pressable
-            key={cat}
-            onPress={() => setFilter(cat)}
-            style={[styles.filterChip, filter === cat && styles.activeChip]}
+            key={cat.id}
+            onPress={() => setFilter(cat.id)}
+            style={[styles.filterChip, filter === cat.id && styles.activeChip]}
           >
-            <Text style={[styles.filterText, filter === cat && styles.activeChipText]}>
-              {tx[cat]}
+            <Text style={[styles.filterText, filter === cat.id && styles.activeChipText]}>
+              {lang === "en" ? cat.nameEn : cat.nameDe || cat.nameEn}
             </Text>
           </Pressable>
         ))}
       </ScrollView>
-      {productCards(visibleProducts)}
+
+      <View style={styles.menuControlsRow}>
+        <Pressable
+          onPress={() => setVeganOnly((v) => !v)}
+          style={[styles.menuControlChip, veganOnly && styles.menuControlChipVegan]}
+        >
+          <Feather name="check" size={13} color={veganOnly ? C.white : "#2E6B42"} />
+          <Text style={[styles.menuControlText, veganOnly && styles.menuControlTextActive]}>
+            Vegan
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() =>
+            setMenuSort((s) =>
+              s === "name" ? "price_asc" : s === "price_asc" ? "price_desc" : "name",
+            )
+          }
+          style={styles.menuControlChip}
+        >
+          <Feather name="sliders" size={13} color={C.brown} />
+          <Text style={styles.menuControlText}>
+            {menuSort === "name"
+              ? lang === "en"
+                ? "Sort: Name"
+                : "Sort: Name"
+              : menuSort === "price_asc"
+                ? lang === "en"
+                  ? "Price: Low → High"
+                  : "Preis: Aufsteigend"
+                : lang === "en"
+                  ? "Price: High → Low"
+                  : "Preis: Absteigend"}
+          </Text>
+        </Pressable>
+        <Text style={styles.menuCountText}>
+          {visibleProducts.length}{" "}
+          {lang === "en"
+            ? visibleProducts.length === 1
+              ? "item"
+              : "items"
+            : visibleProducts.length === 1
+              ? "Artikel"
+              : "Artikel"}
+        </Text>
+      </View>
+
+      {visibleProducts.length === 0 && hasActiveMenuFilters && products.length > 0 ? (
+        <View style={styles.cardBlock}>
+          <Text style={styles.bodySmall}>
+            {lang === "en"
+              ? "No products match your current filter."
+              : "Keine Produkte entsprechen deinem Filter."}
+          </Text>
+          {button(lang === "en" ? "Clear filters" : "Filter zurücksetzen", () => {
+            setFilter("all");
+            setVeganOnly(false);
+            setMenuSearch("");
+          })}
+        </View>
+      ) : groupedMenuSections && groupedMenuSections.length > 0 ? (
+        <View style={styles.menuSectionsWrap}>
+          {groupedMenuSections.map((section) => (
+            <View key={section.id} style={styles.menuCategorySection}>
+              <View style={styles.menuCategoryHeader}>
+                <Text style={styles.menuCategoryTitle}>{section.title}</Text>
+                <Text style={styles.menuCategoryCount}>{section.items.length}</Text>
+              </View>
+              {productCards(section.items)}
+            </View>
+          ))}
+        </View>
+      ) : (
+        productCards(visibleProducts)
+      )}
     </View>
   );
 
@@ -648,7 +875,13 @@ export default function Storefront() {
                     color={isChecked ? C.gold : C.brown}
                   />
                 </Pressable>
-                <Image source={imageSource(item.product.image)} style={styles.cartImage} />
+                {imageSource(item.product.image) ? (
+                  <Image source={imageSource(item.product.image)!} style={styles.cartImage} />
+                ) : (
+                  <View style={[styles.cartImage, styles.imagePlaceholder]}>
+                    <Feather name="image" size={18} color={C.gold} />
+                  </View>
+                )}
                 <View style={styles.cartInfo}>
                   <Text style={styles.productName}>
                     {lang === "en" ? item.product.name : item.product.de}
@@ -982,23 +1215,10 @@ export default function Storefront() {
 
           <View style={styles.quickTestBox}>
             <Text style={styles.quickTestLabel}>
-              Quick Test Login (Local Demo) · API: {apiStatus.toUpperCase()}
+              {lang === "en"
+                ? `Authenticated via Supabase · API: ${apiStatus.toUpperCase()}`
+                : `Anmeldung über Supabase · API: ${apiStatus.toUpperCase()}`}
             </Text>
-            <View style={styles.quickTestRow}>
-              {FAKE_AUTH_USERS.map((u) => (
-                <Pressable
-                  key={u.role}
-                  onPress={() => {
-                    setEmail(u.email);
-                    setPassword(u.password);
-                    handleDemoSignIn(u.email);
-                  }}
-                  style={styles.quickTestChip}
-                >
-                  <Text style={styles.quickTestChipText}>{u.role}</Text>
-                </Pressable>
-              ))}
-            </View>
           </View>
         </View>
       </View>
@@ -1049,12 +1269,10 @@ export default function Storefront() {
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
       <View style={styles.header}>
         <Pressable onPress={() => navigate("home")} style={styles.brand}>
-          <Image
-            source={{ uri: `${PREVIEW}/assets/anabtawi-logo.png` }}
-            style={styles.headerLogo}
-            resizeMode="contain"
-          />
-          <Text style={styles.brandName}>Al-Anabtawi Sweets</Text>
+          <Image source={ANABTAWI_LOGO} style={styles.headerLogo} resizeMode="contain" />
+          <Text style={styles.brandName} numberOfLines={1}>
+            Al-Anabtawi Sweets
+          </Text>
         </Pressable>
         <View style={styles.headerActions}>
           <Pressable
@@ -1097,11 +1315,7 @@ export default function Storefront() {
         {tab === "finder" && finderScreen()}
         {!(tab === "account" && !session) && (
           <View style={styles.footer}>
-            <Image
-              source={{ uri: `${PREVIEW}/assets/anabtawi-logo.png` }}
-              style={styles.footerLogo}
-              resizeMode="contain"
-            />
+            <Image source={ANABTAWI_LOGO_LIGHT} style={styles.footerLogo} resizeMode="contain" />
             <Text style={styles.footerTagline}>
               Al-Anabtawi Sweets — From Palestine to Berlin Since 1983.
             </Text>
@@ -1274,14 +1488,6 @@ export default function Storefront() {
                   </View>
                 </View>
               </View>
-              <Pressable
-                onPress={() => setAccountModal("role")}
-                style={[styles.button, styles.filledButton, styles.authSubmitButton]}
-              >
-                <Text style={[styles.buttonText, styles.filledButtonText]}>
-                  {lang === "en" ? "Role" : "Rolle"}
-                </Text>
-              </Pressable>
               {extraTab &&
                 button(
                   `${lang === "en" ? "Open" : "Öffnen"} ${tx[extraTab]}`,
@@ -1289,7 +1495,7 @@ export default function Storefront() {
                     setAccountModal("none");
                     navigate(extraTab);
                   },
-                  false,
+                  true,
                   styles.authSubmitButton,
                 )}
               {button(
@@ -1301,50 +1507,6 @@ export default function Storefront() {
                 },
                 false,
                 styles.authSubmitButton,
-              )}
-            </View>
-          )}
-
-          {accountModal === "role" && session && (
-            <View style={styles.flyingAuthCard}>
-              <Pressable onPress={() => setAccountModal("info")} style={styles.close}>
-                <Feather name="x" size={20} color={C.brown} />
-              </Pressable>
-              <Text style={styles.authTitle}>{lang === "en" ? "Select Role" : "Rolle wählen"}</Text>
-              <Text style={styles.authIntro}>
-                {lang === "en"
-                  ? "Choose a role to preview its workspace."
-                  : "Wähle eine Rolle aus."}
-              </Text>
-              {(["client", "admin", "employee", "accountant", "driver"] as UserRole[]).map(
-                (roleItem) => {
-                  const isCurrent = session.role === roleItem;
-                  return (
-                    <Pressable
-                      key={roleItem}
-                      onPress={() => {
-                        switchRole(roleItem);
-                        setAccountModal("none");
-                        if (roleItem === "admin") navigate("admin");
-                        else if (roleItem === "employee" && roleAccess.employee.enabled)
-                          navigate("employee");
-                        else if (roleItem === "accountant" && roleAccess.accountant.enabled)
-                          navigate("accountant");
-                        else if (roleItem === "driver" && roleAccess.driver.enabled)
-                          navigate("driver");
-                        else navigate("account");
-                      }}
-                      style={[styles.selectOption, isCurrent && styles.selectOptionActive]}
-                    >
-                      <Text style={styles.roleOptionLabel}>{roleItem}</Text>
-                      <Feather
-                        name={isCurrent ? "check-circle" : "circle"}
-                        size={18}
-                        color={C.gold}
-                      />
-                    </Pressable>
-                  );
-                },
               )}
             </View>
           )}
@@ -1364,11 +1526,7 @@ export default function Storefront() {
               <Feather name="x" size={22} color={C.brown} />
             </Pressable>
             <View style={styles.logoPanel}>
-              <Image
-                source={{ uri: `${PREVIEW}/assets/anabtawi-logo.png` }}
-                style={styles.logo}
-                resizeMode="contain"
-              />
+              <Image source={ANABTAWI_LOGO} style={styles.logo} resizeMode="contain" />
             </View>
             <View style={styles.storyCopy}>
               {eyebrow(tx.story)}
@@ -1565,11 +1723,17 @@ export default function Storefront() {
             <ScrollView showsVerticalScrollIndicator={false}>
               {selected && (
                 <>
-                  <Image
-                    source={imageSource(selected.image)}
-                    style={styles.modalImage}
-                    resizeMode="cover"
-                  />
+                  {imageSource(selected.image) ? (
+                    <Image
+                      source={imageSource(selected.image)!}
+                      style={styles.modalImage}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={[styles.modalImage, styles.imagePlaceholder]}>
+                      <Feather name="image" size={36} color={C.gold} />
+                    </View>
+                  )}
                   <View style={styles.modalContent}>
                     <Pressable onPress={() => setSelected(null)} style={styles.close}>
                       <Feather name="x" size={22} color={C.brown} />
@@ -1647,17 +1811,19 @@ const styles = StyleSheet.create({
   header: {
     minHeight: 66,
     backgroundColor: C.white,
-    paddingLeft: 4,
-    paddingRight: 16,
+    paddingLeft: 12,
+    paddingRight: 12,
+    paddingVertical: 8,
+    gap: 8,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     borderBottomWidth: 1,
     borderBottomColor: C.sand,
   },
-  brand: { flexDirection: "row", alignItems: "center", gap: 7, flexShrink: 1 },
-  headerLogo: { width: 40, height: 40 },
-  brandName: { color: C.brown, fontWeight: "700", fontSize: 15 },
+  brand: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 },
+  headerLogo: { width: 48, height: 42 },
+  brandName: { color: C.brown, fontWeight: "700", fontSize: 15, flexShrink: 1 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 5 },
   language: { paddingVertical: 6, paddingHorizontal: 8, borderRadius: 16 },
   languageActive: { backgroundColor: C.gold },
@@ -1696,6 +1862,16 @@ const styles = StyleSheet.create({
     paddingTop: 34,
     paddingBottom: 28,
     gap: 10,
+  },
+  heroBrandRow: {
+    alignItems: "flex-start",
+    gap: 6,
+  },
+  heroLogo: {
+    width: 96,
+    height: 85,
+    marginTop: -12,
+    marginBottom: 4,
   },
   heroKicker: {
     color: C.sand,
@@ -1835,31 +2011,153 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: C.brown, fontWeight: "700", fontSize: 14 },
   filledButtonText: { color: C.white },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 14 },
-  horizontalCardsContent: { gap: 4, paddingVertical: 4 },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  horizontalCardsContent: { gap: 8, paddingVertical: 4 },
   productCard: {
     width: "48%",
     flexGrow: 1,
-    flexBasis: 150,
+    flexBasis: 152,
     overflow: "hidden",
-    borderRadius: 22,
+    borderRadius: 20,
     backgroundColor: C.white,
     borderColor: C.sand,
     borderWidth: 1,
+    shadowColor: C.brown,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
   },
   productCardHorizontal: {
-    width: 210,
+    width: 215,
     flexGrow: 0,
     flexBasis: "auto",
   },
-  productImage: { width: "100%", height: 150, backgroundColor: C.sand },
-  productInfo: { padding: 14, gap: 6, flex: 1 },
+  productImageWrap: {
+    position: "relative",
+    width: "100%",
+    height: 155,
+    backgroundColor: C.sand,
+  },
+  productImage: { width: "100%", height: "100%", backgroundColor: C.sand },
+  veganBadge: {
+    position: "absolute",
+    top: 10,
+    left: 10,
+    backgroundColor: "#2E6B42",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+  },
+  veganBadgeText: { color: C.white, fontSize: 10, fontWeight: "700", letterSpacing: 0.6 },
+  productInfo: { padding: 12, gap: 5, flex: 1 },
+  cardCategoryLabel: {
+    color: C.gold,
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 0.8,
+    textTransform: "uppercase",
+  },
   cardAddRow: {
     marginTop: "auto",
     paddingTop: 8,
     flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  priceCol: { flex: 1, gap: 1 },
+  sizeCountText: { color: C.brown, opacity: 0.55, fontSize: 11 },
+  menuHeaderRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  menuHeaderCopy: { flex: 1 },
+  menuRefreshBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.sand,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuSearchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: C.white,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: C.sand,
+    paddingHorizontal: 13,
+    height: 46,
+    gap: 9,
+  },
+  menuSearchInput: {
+    flex: 1,
+    color: C.brown,
+    fontSize: 14,
+    paddingVertical: 0,
+  },
+  menuSearchClear: {
+    padding: 4,
+  },
+  menuControlsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+    marginBottom: 4,
+  },
+  menuControlChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.sand,
+  },
+  menuControlChipVegan: {
+    backgroundColor: "#2E6B42",
+    borderColor: "#2E6B42",
+  },
+  menuControlText: { color: C.brown, fontSize: 12, fontWeight: "700" },
+  menuControlTextActive: { color: C.white },
+  menuCountText: {
+    marginLeft: "auto",
+    color: C.brown,
+    opacity: 0.65,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  menuSectionsWrap: { gap: 18 },
+  menuCategorySection: { gap: 10 },
+  menuCategoryHeader: {
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    borderBottomWidth: 1,
+    borderBottomColor: C.sand,
+    paddingBottom: 6,
+  },
+  menuCategoryTitle: { color: C.brown, fontSize: 17, fontWeight: "700" },
+  menuCategoryCount: {
+    color: C.gold,
+    fontSize: 12,
+    fontWeight: "700",
+    backgroundColor: C.white,
+    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 2,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: C.sand,
   },
   cardAddButton: {
     width: 34,
@@ -2162,7 +2460,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   footer: { backgroundColor: C.brown, padding: 26, gap: 8, marginTop: 22 },
-  footerLogo: { width: 120, height: 82, backgroundColor: C.cream, borderRadius: 12, padding: 7 },
+  footerLogo: { width: 108, height: 95 },
   footerTagline: { color: C.sand, lineHeight: 21, fontSize: 14, marginVertical: 5 },
   footerLabel: {
     color: C.gold,
@@ -2194,6 +2492,11 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   selectOptionActive: { borderColor: C.gold, borderWidth: 2 },
+  imagePlaceholder: {
+    backgroundColor: C.cream,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   authDividerRow: {
     flexDirection: "row",
     alignItems: "center",

@@ -5,9 +5,8 @@ import { ActionButton } from "@/components/ui/ActionButton";
 import { WEIGHTS } from "@/features/store/seed-data";
 import { Lang, Product } from "@/features/store/types";
 import { useAppStore } from "@/features/store/use-app-store";
+import { getProductImageSource } from "@/services/api/mappers";
 
-const PREVIEW =
-  "https://app-c6yk4k4xzt7a55776pkrtkmtjql5wv5fv5v3x42nikgmbg7oo66a.makeproxy-c.figma.site";
 const SIZE_SHORT_LABELS = ["½ oz", "1 oz", "0.5 kg", "1.0 kg", "1.5 kg"];
 const money = (price: number) => `€ ${price.toFixed(2)}`;
 
@@ -155,10 +154,18 @@ export function CustomPlateView({
           return (
             <View key={product.id} style={styles.productRow}>
               <View style={styles.productHeader}>
-                <Image
-                  source={{ uri: `${PREVIEW}/assets/products/${product.image}` }}
-                  style={styles.thumb}
-                />
+                {getProductImageSource(product.image) ? (
+                  <Image source={getProductImageSource(product.image)!} style={styles.thumb} />
+                ) : (
+                  <View
+                    style={[
+                      styles.thumb,
+                      { backgroundColor: "#F3ECE0", alignItems: "center", justifyContent: "center" },
+                    ]}
+                  >
+                    <Feather name="image" size={18} color="#B88A3E" />
+                  </View>
+                )}
                 <View style={styles.productMeta}>
                   <Text style={styles.entryName}>
                     {lang === "en" ? product.name : product.de}

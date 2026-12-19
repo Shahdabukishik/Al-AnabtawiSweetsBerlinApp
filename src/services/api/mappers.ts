@@ -17,6 +17,22 @@ import type {
   BackendUserRole,
 } from "./endpoints";
 
+export function getProductImageSource(image: string): { uri: string } | null {
+  const trimmed = (image ?? "").trim();
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return { uri: trimmed };
+  }
+  return null;
+}
+
+export function compareProductsByNameAndDescription(a: Product, b: Product): number {
+  const nameCmp = a.name.trim().localeCompare(b.name.trim(), undefined, { sensitivity: "base" });
+  if (nameCmp !== 0) return nameCmp;
+  return a.description
+    .trim()
+    .localeCompare(b.description.trim(), undefined, { sensitivity: "base" });
+}
+
 export function mapBackendRole(role: BackendUserRole): UserRole {
   switch (role) {
     case "ADMIN":
