@@ -15,6 +15,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomNavBar } from "@/components/layout/BottomNavBar";
 import { ActionButton } from "@/components/ui/ActionButton";
+import { OrderTracker } from "@/components/ui/OrderTracker";
 import { getApiErrorMessage } from "@/services/api/errors";
 import { DISTRICTS, WEIGHTS } from "@/features/store/seed-data";
 import {
@@ -207,6 +208,7 @@ export default function Storefront() {
     apiError,
     bootstrapBackend,
     refreshCatalog,
+    refreshOrders,
     signInWithBackend,
     signInWithGoogleBackend,
     signUpWithBackend,
@@ -268,6 +270,17 @@ export default function Storefront() {
   const [reshipReason, setReshipReason] = useState(RESHIP_REASONS[0]!);
   const [reshipNote, setReshipNote] = useState("");
   const [isSubmittingReship, setIsSubmittingReship] = useState(false);
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null);
+  const [isRefreshingTrack, setIsRefreshingTrack] = useState(false);
+  const [selectedQuizOption, setSelectedQuizOption] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!trackingOrderId || !session?.isAuthenticated) return;
+    const timer = setInterval(() => {
+      void refreshOrders().catch(() => undefined);
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [trackingOrderId, session?.isAuthenticated, refreshOrders]);
 
   const tx = translations[lang];
   const homeProducts = useMemo(
@@ -409,11 +422,17 @@ export default function Storefront() {
     navigate("cart");
   };
 
-  const addCustomPlateToCart = (entries: PlateEntry[], plateSyrup: string) => {
+  const addCustomPlateToCart = (
+    entries: PlateEntry[],
+    plateSyrup: string,
+    customName?: string,
+  ) => {
     if (entries.length === 0) return;
     const plateTotal = entries.reduce((sum, e) => sum + e.price, 0);
     const summary = entries.map((e) => `${e.product.name} (${e.weight})`).join(", ");
     const firstProduct = entries[0]!.product;
+    const displayEn = customName ? `${customName} (${entries.length} items)` : `Custom Plate (${entries.length} items)`;
+    const displayDe = customName ? `${customName} (${entries.length})` : `Individueller Teller (${entries.length})`;
     setCart((current) => [
       ...current,
       {
@@ -421,8 +440,8 @@ export default function Storefront() {
         product: {
           ...firstProduct,
           id: `custom-plate-${Date.now()}`,
-          name: `Custom Plate (${entries.length} items)`,
-          de: `Individueller Teller (${entries.length})`,
+          name: displayEn,
+          de: displayDe,
         },
         weightIndex: 0,
         weight: `${entries.length} items`,
@@ -848,7 +867,14 @@ export default function Storefront() {
         <View style={styles.cardBlock}>
           <Text style={styles.heading}>{tx.success}</Text>
           <Text style={styles.storyText}>#{confirmed}</Text>
-          {button(tx.continue, () => navigate("menu"), true)}
+          <View style={styles.wrap}>
+            {button(
+              lang === "en" ? "Track Order Live" : "Bestellung verfolgen",
+              () => setTrackingOrderId(confirmed),
+              true,
+            )}
+            {button(tx.continue, () => navigate("menu"))}
+          </View>
         </View>
       ) : cart.length === 0 ? (
         <View style={[styles.cardBlock, styles.emptyCart]}>
@@ -1066,6 +1092,17 @@ export default function Storefront() {
                     {order.district} · {order.status.replace(/_/g, " ").toUpperCase()} ·{" "}
                     {order.createdAt}
                   </Text>
+                  <ActionButton
+                    onPress={() => setTrackingOrderId(order.id)}
+                    delayMs={180}
+                    spinnerColor={C.white}
+                    style={styles.trackLiveBtn}
+                  >
+                    <Feather name="navigation" size={13} color={C.white} />
+                    <Text style={styles.trackLiveBtnText}>
+                      {lang === "en" ? "Track Order Live" : "Live-Tracking"}
+                    </Text>
+                  </ActionButton>
                   {order.status === "delivered" && !order.rating && (
                     <View style={styles.ratePrompt}>
                       <Text style={styles.ratePromptTitle}>
@@ -1233,19 +1270,37 @@ export default function Storefront() {
           <Text style={styles.progress}>0{quizStep + 1} / 04</Text>
           {title([tx.q1, tx.q2, tx.q3, tx.q4][quizStep] ?? tx.q1)}
           <View style={styles.quizOptions}>
-            {(quizAnswers[quizStep] ?? []).map((answer, i) => (
-              <Pressable
-                key={answer}
-                onPress={() => {
-                  setAnswers((a) => [...a.slice(0, quizStep), i]);
-                  setQuizStep((s) => s + 1);
-                }}
-                style={styles.quizOption}
-              >
-                <Text style={styles.productName}>{answer}</Text>
-                <Feather name="arrow-right" size={18} color={C.gold} />
-              </Pressable>
-            ))}
+            {(quizAnswers[quizStep] ?? []).map((answer, i) => {
+              const isChosen = selectedQuizOption === i;
+              return (
+                <Pressable
+                  key={answer}
+                  disabled={selectedQuizOption !== null}
+                  onPress={() => {
+                    setSelectedQuizOption(i);
+                    setTimeout(() => {
+                      setAnswers((a) => [...a.slice(0, quizStep), i]);
+                      setQuizStep((s) => s + 1);
+                      setSelectedQuizOption(null);
+                    }, 260);
+                  }}
+                  style={({ pressed }) => [
+                    styles.quizOption,
+                    pressed && styles.quizOptionPressed,
+                    isChosen && styles.quizOptionActive,
+                  ]}
+                >
+                  <Text style={[styles.productName, isChosen && styles.quizOptionTextActive]}>
+                    {answer}
+                  </Text>
+                  {isChosen ? (
+                    <ActivityIndicator size="small" color={C.white} />
+                  ) : (
+                    <Feather name="arrow-right" size={18} color={C.gold} />
+                  )}
+                </Pressable>
+              );
+            })}
           </View>
         </>
       ) : (
@@ -1711,15 +1766,92 @@ export default function Storefront() {
         </View>
       </Modal>
 
-      {/* Product Detail Modal */}
+      {/* Live Order Tracking Modal */}
+      <Modal
+        visible={trackingOrderId !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setTrackingOrderId(null)}
+      >
+        <View style={styles.centerModalBackdrop}>
+          <View style={styles.flyingProductCard}>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {(() => {
+                const trackedOrder = orders.find((o) => o.id === trackingOrderId);
+                if (!trackedOrder) {
+                  return (
+                    <View style={styles.modalContent}>
+                      <Pressable onPress={() => setTrackingOrderId(null)} style={styles.close}>
+                        <Feather name="x" size={20} color={C.brown} />
+                      </Pressable>
+                      <Text style={styles.authTitle}>
+                        {lang === "en" ? "Order Tracking" : "Bestellverfolgung"}
+                      </Text>
+                      <Text style={styles.bodySmall}>#{trackingOrderId}</Text>
+                    </View>
+                  );
+                }
+                return (
+                  <View style={styles.modalContent}>
+                    <Pressable onPress={() => setTrackingOrderId(null)} style={styles.close}>
+                      <Feather name="x" size={20} color={C.brown} />
+                    </Pressable>
+                    <Text style={styles.eyebrow}>
+                      {lang === "en" ? "Live Order Tracking" : "Live-Bestellverfolgung"}
+                    </Text>
+                    <Text style={styles.blockHeading}>#{trackedOrder.id}</Text>
+                    <Text style={styles.bodySmall}>
+                      {trackedOrder.district} · {trackedOrder.villageDescription}
+                    </Text>
+                    <OrderTracker order={trackedOrder} lang={lang} />
+                    <View style={styles.confirmSummaryBox}>
+                      {trackedOrder.items.map((item, idx) => (
+                        <Text key={`${item.productId}-${idx}`} style={styles.bodySmall}>
+                          • {item.quantity}× {item.name} ({item.weight}) —{" "}
+                          {money(item.price * item.quantity)}
+                        </Text>
+                      ))}
+                      <Text style={styles.price}>
+                        {tx.subtotal}: {money(trackedOrder.total)}
+                      </Text>
+                    </View>
+                    {session?.isAuthenticated && (
+                      <Pressable
+                        disabled={isRefreshingTrack}
+                        onPress={() => {
+                          setIsRefreshingTrack(true);
+                          void refreshOrders()
+                            .catch(() => undefined)
+                            .finally(() => setIsRefreshingTrack(false));
+                        }}
+                        style={[styles.button, styles.filledButton, styles.authSubmitButton]}
+                      >
+                        {isRefreshingTrack ? (
+                          <ActivityIndicator size="small" color={C.white} />
+                        ) : (
+                          <Text style={[styles.buttonText, styles.filledButtonText]}>
+                            {lang === "en" ? "Refresh Status" : "Status aktualisieren"}
+                          </Text>
+                        )}
+                      </Pressable>
+                    )}
+                  </View>
+                );
+              })()}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Product Detail Flying Modal */}
       <Modal
         visible={selected !== null}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setSelected(null)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.sheet}>
+        <View style={styles.centerModalBackdrop}>
+          <View style={styles.flyingProductCard}>
             <ScrollView showsVerticalScrollIndicator={false}>
               {selected && (
                 <>
@@ -2530,5 +2662,40 @@ const styles = StyleSheet.create({
     color: C.brown,
     fontSize: 14,
     fontWeight: "600",
+  },
+  flyingProductCard: {
+    width: "100%",
+    maxWidth: 440,
+    maxHeight: "86%",
+    backgroundColor: C.cream,
+    borderRadius: 28,
+    overflow: "hidden",
+    shadowColor: C.brown,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.2,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  trackLiveBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: C.brown,
+    borderRadius: 14,
+    paddingVertical: 8,
+    marginTop: 4,
+  },
+  trackLiveBtnText: { color: C.white, fontSize: 12, fontWeight: "700" },
+  quizOptionPressed: {
+    backgroundColor: C.sand,
+    transform: [{ scale: 0.98 }],
+  },
+  quizOptionActive: {
+    backgroundColor: C.gold,
+    borderColor: C.gold,
+  },
+  quizOptionTextActive: {
+    color: C.white,
   },
 });

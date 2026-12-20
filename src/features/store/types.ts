@@ -149,3 +149,23 @@ export type AccountUser = {
   role: UserRole;
   driverId?: string;
 };
+
+export type SavedPlateItem = {
+  productId: string;
+  productName: string;
+  productNameDe: string;
+  weightIndex: number;
+  weight: string;
+  price: number;
+  image: string;
+};
+
+export type SavedPlate = {
+  id: string;
+  name: string;
+  userEmail: string;
+  syrup: string;
+  entries: SavedPlateItem[];
+  total: number;
+  createdAt: string;
+};

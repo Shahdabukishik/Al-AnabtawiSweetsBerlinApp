@@ -1,9 +1,9 @@
 import { Feather } from "@expo/vector-icons";
 import { useState } from "react";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { WEIGHTS } from "@/features/store/seed-data";
-import { Lang, Product } from "@/features/store/types";
+import { Lang, Product, SavedPlate } from "@/features/store/types";
 import { useAppStore } from "@/features/store/use-app-store";
 import { getProductImageSource } from "@/services/api/mappers";
 
@@ -23,15 +23,72 @@ export function CustomPlateView({
   onAddPlateToCart,
 }: {
   lang: Lang;
-  onAddPlateToCart: (entries: PlateEntry[], syrup: string) => void;
+  onAddPlateToCart: (entries: PlateEntry[], syrup: string, customName?: string) => void;
 }) {
-  const { products } = useAppStore();
+  const { session, products, savedPlates, saveCustomPlate, deleteSavedPlate } = useAppStore();
   const [plateEntries, setPlateEntries] = useState<PlateEntry[]>([]);
   const [selectedSizes, setSelectedSizes] = useState<Record<string, number>>({});
   const [syrup, setSyrup] = useState("standard");
+  const [plateName, setPlateName] = useState("");
+  const [savedNotice, setSavedNotice] = useState(false);
 
   const availableProducts = products.filter((p) => p.available);
   const plateTotal = plateEntries.reduce((sum, e) => sum + e.price, 0);
+  const isLoggedIn = Boolean(session?.email);
+  const mySavedPlates = isLoggedIn
+    ? savedPlates.filter((p) => p.userEmail.toLowerCase() === session!.email.toLowerCase())
+    : [];
+
+  const handleSavePlate = () => {
+    if (!session || plateEntries.length === 0 || !plateName.trim()) return;
+    saveCustomPlate({
+      name: plateName.trim(),
+      userEmail: session.email,
+      syrup,
+      entries: plateEntries.map((e) => ({
+        productId: e.product.id,
+        productName: e.product.name,
+        productNameDe: e.product.de,
+        weightIndex: e.weightIndex,
+        weight: e.weight,
+        price: e.price,
+        image: e.product.image,
+      })),
+      total: plateTotal,
+      createdAt: "Saved",
+    });
+    setPlateName("");
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2000);
+  };
+
+  const handleReorderSavedPlate = (plate: SavedPlate) => {
+    const entries: PlateEntry[] = plate.entries.map((item, idx) => {
+      const found = products.find((p) => p.id === item.productId);
+      const fallbackProduct: Product = found ?? {
+        id: item.productId,
+        name: item.productName,
+        de: item.productNameDe,
+        description: "",
+        descriptionDe: "",
+        category: "custom",
+        pricesBySize: [item.price],
+        image: item.image,
+        vegan: false,
+        available: true,
+        showOnHome: false,
+        showOnMenu: false,
+      };
+      return {
+        id: `${plate.id}-${idx}-${Date.now()}`,
+        product: fallbackProduct,
+        weightIndex: item.weightIndex,
+        weight: item.weight,
+        price: item.price,
+      };
+    });
+    onAddPlateToCart(entries, plate.syrup, plate.name);
+  };
 
   const addItemToPlate = (product: Product) => {
     const idx = selectedSizes[product.id] ?? 0;
@@ -56,6 +113,38 @@ export function CustomPlateView({
           ? "Pick any sweets and choose the exact weight for each item on your plate."
           : "Wähle deine Lieblingssorten mit dem gewünschten Gewicht für deinen Teller."}
       </Text>
+
+      {/* Saved Named Plates (Logged-in Users Only) */}
+      {isLoggedIn && mySavedPlates.length > 0 && (
+        <View style={styles.cardBlock}>
+          <Text style={styles.blockHeading}>
+            {lang === "en" ? "Your Saved Plates" : "Gespeicherte Teller"}
+          </Text>
+          {mySavedPlates.map((plate) => (
+            <View key={plate.id} style={styles.savedPlateRow}>
+              <View style={styles.plateEntryInfo}>
+                <Text style={styles.entryName}>{plate.name}</Text>
+                <Text style={styles.bodySmall}>
+                  {plate.entries.length} {lang === "en" ? "items" : "Sorten"} · {money(plate.total)}
+                </Text>
+              </View>
+              <ActionButton
+                onPress={() => handleReorderSavedPlate(plate)}
+                delayMs={220}
+                spinnerColor="#FFFFFF"
+                style={styles.reorderBtn}
+              >
+                <Text style={styles.reorderBtnText}>
+                  {lang === "en" ? "Order Again" : "Erneut bestellen"}
+                </Text>
+              </ActionButton>
+              <Pressable onPress={() => deleteSavedPlate(plate.id)} style={styles.removeChip}>
+                <Feather name="trash-2" size={14} color="#9E3A2B" />
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      )}
 
       {/* Current Plate Summary */}
       <View style={styles.plateSummaryCard}>
@@ -124,10 +213,52 @@ export function CustomPlateView({
               ))}
             </View>
 
+            {isLoggedIn ? (
+              <View style={styles.savePlateBox}>
+                <Text style={styles.savePlateLabel}>
+                  {lang === "en"
+                    ? "Save this plate with a special name:"
+                    : "Mit besonderem Namen speichern:"}
+                </Text>
+                <View style={styles.savePlateRow}>
+                  <TextInput
+                    placeholder={lang === "en" ? "e.g. Family Friday Box" : "z.B. Familien-Teller"}
+                    value={plateName}
+                    onChangeText={setPlateName}
+                    style={styles.savePlateInput}
+                  />
+                  <ActionButton
+                    onPress={handleSavePlate}
+                    disabled={!plateName.trim()}
+                    delayMs={220}
+                    spinnerColor="#FFFFFF"
+                    style={[styles.savePlateBtn, !plateName.trim() && styles.disabledBtn]}
+                  >
+                    <Feather name="bookmark" size={14} color="#FFFFFF" />
+                    <Text style={styles.savePlateBtnText}>
+                      {lang === "en" ? "Save" : "Speichern"}
+                    </Text>
+                  </ActionButton>
+                </View>
+                {savedNotice && (
+                  <Text style={styles.savedNoticeText}>
+                    {lang === "en" ? "Saved to Your Saved Plates!" : "Gespeichert!"}
+                  </Text>
+                )}
+              </View>
+            ) : (
+              <Text style={styles.guestHint}>
+                {lang === "en"
+                  ? "Sign in to save this plate with a special name for quick re-ordering."
+                  : "Melde dich an, um diesen Teller mit Namen zu speichern."}
+              </Text>
+            )}
+
             <ActionButton
               onPress={() => {
-                onAddPlateToCart(plateEntries, syrup);
+                onAddPlateToCart(plateEntries, syrup, plateName.trim() || undefined);
                 setPlateEntries([]);
+                setPlateName("");
               }}
               delayMs={350}
               spinnerColor="#FFFFFF"
@@ -307,4 +438,52 @@ const styles = StyleSheet.create({
   sizeChipActive: { backgroundColor: "#3B2314", borderColor: "#3B2314" },
   sizeChipText: { color: "#3B2314", fontSize: 11, fontWeight: "700" },
   sizeChipTextActive: { color: "#FFFFFF" },
+  savedPlateRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#F3ECE0",
+    borderRadius: 16,
+    padding: 12,
+  },
+  reorderBtn: {
+    backgroundColor: "#3B2314",
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  reorderBtnText: { color: "#FFFFFF", fontSize: 11, fontWeight: "700" },
+  savePlateBox: {
+    backgroundColor: "#F3ECE0",
+    borderRadius: 16,
+    padding: 12,
+    gap: 8,
+    marginTop: 4,
+  },
+  savePlateLabel: { color: "#3B2314", fontSize: 12, fontWeight: "700" },
+  savePlateRow: { flexDirection: "row", gap: 8, alignItems: "center" },
+  savePlateInput: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    color: "#3B2314",
+    fontSize: 13,
+    borderWidth: 1,
+    borderColor: "#E8DEC8",
+  },
+  savePlateBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "#3B2314",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  savePlateBtnText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  disabledBtn: { opacity: 0.45 },
+  savedNoticeText: { color: "#2E6F40", fontSize: 12, fontWeight: "700" },
+  guestHint: { color: "#3B2314", opacity: 0.7, fontSize: 12, fontStyle: "italic", marginTop: 4 },
 });

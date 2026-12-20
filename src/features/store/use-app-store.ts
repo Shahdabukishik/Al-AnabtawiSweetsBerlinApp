@@ -33,6 +33,7 @@ import {
   PaymentMethod,
   Product,
   RoleAccessConfig,
+  SavedPlate,
   UserRole,
   UserSession,
 } from "./types";
@@ -70,6 +71,7 @@ type AppStore = {
   products: Product[];
   orders: Order[];
   drivers: Driver[];
+  savedPlates: SavedPlate[];
   apiStatus: "idle" | "loading" | "connected" | "offline";
   apiError: string | null;
   reviewStats: BackendReviewStats | null;
@@ -114,6 +116,8 @@ type AppStore = {
   markOrderDelivered: (orderId: string) => void;
   requestOrderReship: (orderId: string, reason: string) => string;
   submitOrderFeedback: (orderId: string, rating: number, feedbackText: string) => void;
+  saveCustomPlate: (plate: Omit<SavedPlate, "id">) => void;
+  deleteSavedPlate: (plateId: string) => void;
 };
 
 export function getBestDriverForDistrict(drivers: Driver[], district: string): Driver | undefined {
@@ -147,6 +151,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   products: [],
   orders: [],
   drivers: [],
+  savedPlates: [],
   apiStatus: "idle",
   apiError: null,
   reviewStats: null,
@@ -695,5 +700,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
       orders: state.orders.map((o) =>
         o.id === orderId ? { ...o, rating, feedbackText: feedbackText.trim() } : o,
       ),
+    })),
+
+  saveCustomPlate: (plate) =>
+    set((state) => ({
+      savedPlates: [{ ...plate, id: `saved-plate-${Date.now()}` }, ...state.savedPlates],
+    })),
+
+  deleteSavedPlate: (plateId) =>
+    set((state) => ({
+      savedPlates: state.savedPlates.filter((p) => p.id !== plateId),
     })),
 }));
